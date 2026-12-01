@@ -2,9 +2,17 @@ import * as XLSX from 'xlsx';
 import { printHtmlContent } from './printService';
 import { downloadNativeFile } from './nativeAppService';
 
+export const escapeHtml = (val) =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export const BANGLA_MONTH_NAMES = {
-  '01': 'জানুয়ারি',
-  '02': 'ফেব্রুয়ারি',
+  '01': 'জানুয়ারি',
+  '02': 'ফেব্রুয়ারি',
   '03': 'মার্চ',
   '04': 'এপ্রিল',
   '05': 'মে',
@@ -19,10 +27,13 @@ export const BANGLA_MONTH_NAMES = {
 
 export const formatBanglaMonthYear = (monthKey) => {
   if (!monthKey || typeof monthKey !== 'string') return '';
-  const parts = monthKey.split('-');
+  if (monthKey.toLowerCase() === 'unknown') return 'তারিখবিহীন';
+  const bnToEn = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+  const normalized = monthKey.replace(/[০-৯]/g, d => bnToEn[d] || d);
+  const parts = normalized.split('-');
   if (parts.length < 2) return monthKey;
   const year = parts[0];
-  const month = parts[1];
+  const month = parts[1].padStart(2, '0');
   const bnMonth = BANGLA_MONTH_NAMES[month] || month;
   const bnDigits = { '0': '০', '1': '১', '2': '২', '3': '৩', '4': '৪', '5': '৫', '6': '৬', '7': '৭', '8': '৮', '9': '৯' };
   const bnYear = String(year).replace(/[0-9]/g, d => bnDigits[d] || d);
@@ -397,14 +408,14 @@ export const buildModernDocumentHtml = ({
 
   const computedTotalCount = totalCount !== null
     ? totalCount
-    : tables.reduce((sum, tbl) => sum + ((tbl.rows && tbl.rows.length) || 0), 0);
+    : tables.reduce((sum, tbl) => sum + ((tbl.rows && tbl.rows.filter(r => !r.__isSubtotal).length) || 0), 0);
 
   return `
     <!DOCTYPE html>
     <html lang="${lang}">
     <head>
       <meta charset="UTF-8">
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
         
@@ -556,6 +567,14 @@ export const buildModernDocumentHtml = ({
           background-color: #f8fafc;
         }
 
+        tr.subtotal-row td {
+          background-color: #f0fdfa !important;
+          color: #0f766e;
+          font-weight: 800;
+          border-top: 1.5px solid #99f6e4;
+          border-bottom: 1.5px solid #99f6e4;
+        }
+
         .badge {
           display: inline-block;
           padding: 2px 8px;
@@ -636,13 +655,13 @@ export const buildModernDocumentHtml = ({
         <div>
           <div class="brand-badge">✨ HisabKitab 360 Smart Report</div>
           <div class="brand">হিসাব-কিতাব ৩৬০</div>
-          <div class="report-title">${title}</div>
-          ${subtitle ? `<div class="report-subtitle">${subtitle}</div>` : ''}
+          <div class="report-title">${escapeHtml(title)}</div>
+          ${subtitle ? `<div class="report-subtitle">${escapeHtml(subtitle)}</div>` : ''}
         </div>
         <div class="meta">
-          ${periodLabel ? `<div><strong>${lang === 'bn' ? 'হিসাবের সময়কাল:' : 'Period:'}</strong> ${periodLabel}</div>` : ''}
+          ${periodLabel ? `<div><strong>${lang === 'bn' ? 'হিসাবের সময়কাল:' : 'Period:'}</strong> ${escapeHtml(periodLabel)}</div>` : ''}
           <div><strong>${lang === 'bn' ? 'মোট লেনদেন / এন্ট্রি:' : 'Total Records:'}</strong> ${computedTotalCount} ${lang === 'bn' ? 'টি' : ''}</div>
-          <div><strong>${lang === 'bn' ? 'প্রিন্ট / তৈরির তারিখ:' : 'Printed On:'}</strong> ${currentDate}</div>
+          <div><strong>${lang === 'bn' ? 'প্রিন্ট / তৈরির তারিখ:' : 'Printed On:'}</strong> ${escapeHtml(currentDate)}</div>
           <div>${lang === 'bn' ? 'স্মার্ট ফিন্যান্সিয়াল ব্যাকআপ ভেরিফাইড' : 'Verified Smart Backup'}</div>
         </div>
       </div>
@@ -651,28 +670,34 @@ export const buildModernDocumentHtml = ({
         <div class="kpi-grid">
           ${kpiCards.map(c => `
             <div class="kpi-card" style="background: ${c.bg || '#f8fafc'}; border-color: ${c.border || '#e2e8f0'};">
-              <div class="kpi-title" style="color: ${c.color || '#475569'};">${c.label}</div>
-              <div class="kpi-value" style="color: ${c.color || '#0f172a'};">${c.value}</div>
-              ${c.subtext ? `<div class="kpi-sub">${c.subtext}</div>` : ''}
+              <div class="kpi-title" style="color: ${c.color || '#475569'};">${escapeHtml(c.label)}</div>
+              <div class="kpi-value" style="color: ${c.color || '#0f172a'};">${escapeHtml(c.value)}</div>
+              ${c.subtext ? `<div class="kpi-sub">${escapeHtml(c.subtext)}</div>` : ''}
             </div>
           `).join('')}
         </div>
       ` : ''}
 
       ${tables.map(tbl => `
-        ${tbl.sectionTitle ? `<div class="section-title">${tbl.sectionTitle}</div>` : ''}
+        ${tbl.sectionTitle ? `<div class="section-title">${escapeHtml(tbl.sectionTitle)}</div>` : ''}
         <table>
           <thead>
             <tr>
-              ${(tbl.columns || []).map(col => `<th style="${col.align ? `text-align: ${col.align};` : ''}">${col.header}</th>`).join('')}
+              ${(tbl.columns || []).map(col => `<th style="${col.align ? `text-align: ${col.align};` : ''}">${escapeHtml(col.header)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
-            ${(tbl.rows || []).map(row => `
-              <tr>
+            ${(tbl.rows && tbl.rows.length > 0) ? tbl.rows.map(row => `
+              <tr class="${row.__isSubtotal ? 'subtotal-row' : ''}">
                 ${(tbl.columns || []).map(col => `<td style="${col.align ? `text-align: ${col.align};` : ''}">${row[col.key] !== undefined && row[col.key] !== null ? row[col.key] : '—'}</td>`).join('')}
               </tr>
-            `).join('')}
+            `).join('') : `
+              <tr>
+                <td colspan="${Math.max(1, (tbl.columns || []).length)}" style="text-align:center; padding: 18px; color: #64748b;">
+                  ${lang === 'bn' ? 'এই সময়কালে কোনো লেনদেন পাওয়া যায়নি।' : 'No records found for this period.'}
+                </td>
+              </tr>
+            `}
           </tbody>
         </table>
       `).join('')}
@@ -682,8 +707,8 @@ export const buildModernDocumentHtml = ({
           <table class="summary-table">
             ${summaryRows.map(sr => `
               <tr>
-                <td class="total-label">${sr.label}</td>
-                <td class="total-val">${sr.value}</td>
+                <td class="total-label">${escapeHtml(sr.label)}</td>
+                <td class="total-val">${escapeHtml(sr.value)}</td>
               </tr>
             `).join('')}
           </table>
@@ -691,7 +716,7 @@ export const buildModernDocumentHtml = ({
       ` : ''}
 
       <div class="footer">
-        <span>হিসাব-কিতাব ৩৬০ ডিজিটাল ব্যবসায়িক হিসাব খাতা | ${footerNote || 'সব অধিকার সংরক্ষিত'}</span>
+        <span>হিসাব-কিতাব ৩৬০ ডিজিটাল ব্যবসায়িক হিসাব খাতা | ${escapeHtml(footerNote || 'সব অধিকার সংরক্ষিত')}</span>
         <span>পৃষ্ঠা ১/১</span>
       </div>
 
@@ -725,7 +750,7 @@ export const sortByDateAscending = (items = [], getDate = (x) => x?.date) => {
     .map((entry) => entry.item);
 };
 
-export const getDateSpan = (items = [], getDate = (x) => x?.date) => {
+export const getDateSpan = (items = [], getDate = (x) => x?.date, lang = 'bn') => {
   const validDates = (items || [])
     .map((item) => tryNormalizeDate(getDate(item)))
     .filter(Boolean)
@@ -733,7 +758,68 @@ export const getDateSpan = (items = [], getDate = (x) => x?.date) => {
   if (validDates.length === 0) return { min: '', max: '', label: '' };
   const min = validDates[0];
   const max = validDates[validDates.length - 1];
-  return { min, max, label: min === max ? min : `${min} থেকে ${max}` };
+  const sep = lang === 'bn' ? 'থেকে' : 'to';
+  return { min, max, label: min === max ? min : `${min} ${sep} ${max}` };
+};
+
+const formatMonthLabel = (mKey, lang = 'bn') => {
+  if (!mKey || mKey === 'unknown') return lang === 'bn' ? 'তারিখবিহীন' : 'Undated';
+  if (lang === 'bn') return formatBanglaMonthYear(mKey) || mKey;
+  const parts = String(mKey).split('-');
+  if (parts.length !== 2) return mKey;
+  const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, 1);
+  if (isNaN(dt.getTime())) return mKey;
+  return dt.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+};
+
+export const buildRowsWithMonthlySubtotals = ({
+  items = [],
+  mapRow,
+  getDate = (x) => x?.date,
+  getAmount = (x) => Number(x?.amount) || 0,
+  labelKey = 'item',
+  dateKey = 'date',
+  amountKey = 'amount',
+  slKey = 'sl',
+  lang = 'bn'
+}) => {
+  if (!items || items.length === 0) return [];
+  const rows = [];
+  let currentMonth = null;
+  let monthSum = 0;
+  let monthCount = 0;
+
+  const pushSubtotal = (mKey, count, sum) => {
+    const monthLabel = escapeHtml(formatMonthLabel(mKey, lang));
+    rows.push({
+      __isSubtotal: true,
+      [slKey]: '∑',
+      [dateKey]: `📅 ${monthLabel}`,
+      [labelKey]: lang === 'bn'
+        ? `${monthLabel} মাসিক মোট (${count}টি লেনদেন)`
+        : `${monthLabel} Subtotal (${count} entries)`,
+      [amountKey]: `৳${sum.toLocaleString('en-IN')}`
+    });
+  };
+
+  items.forEach((item, idx) => {
+    const normDate = tryNormalizeDate(getDate(item));
+    const mKey = normDate ? normDate.slice(0, 7) : 'unknown';
+    if (currentMonth !== null && mKey !== currentMonth) {
+      pushSubtotal(currentMonth, monthCount, monthSum);
+      monthSum = 0;
+      monthCount = 0;
+    }
+    currentMonth = mKey;
+    monthCount += 1;
+    monthSum += Number(getAmount(item)) || 0;
+    rows.push(mapRow(item, idx));
+  });
+
+  if (currentMonth !== null && monthCount > 0) {
+    pushSubtotal(currentMonth, monthCount, monthSum);
+  }
+  return rows;
 };
 
 // Specialized Generator: Stock & Damaged Items Report
@@ -810,9 +896,9 @@ export const generateStockReportHtml = ({ products = [], lang = 'bn' }) => {
     const dmg = Number(p.damagedQuantity || p.damagedStock) || 0;
     return {
       sl: idx + 1,
-      sku: p.barcode || p.sku || '—',
-      name: `<strong>${p.name}</strong>`,
-      cat: p.category || 'সাধারণ',
+      sku: escapeHtml(p.barcode || p.sku || '—'),
+      name: `<strong>${escapeHtml(p.name)}</strong>`,
+      cat: escapeHtml(p.category || 'সাধারণ'),
       stock: s <= 5 ? `<span class="badge badge-amber">${s} টি</span>` : `${s} টি`,
       cost: `৳${c.toLocaleString('en-IN')}`,
       sell: `৳${(Number(p.sellingPrice) || 0).toLocaleString('en-IN')}`,
@@ -928,14 +1014,14 @@ export const generateDebtReportHtml = ({ debts = [], lang = 'bn' }) => {
 
     return {
       sl: idx + 1,
-      name: `<strong>${d.name}</strong>`,
-      rel: d.relation || (d.type === 'supplier' ? 'মহাজন' : 'কাস্টমার'),
-      phone: d.phone || '—',
+      name: `<strong>${escapeHtml(d.name)}</strong>`,
+      rel: escapeHtml(d.relation || (d.type === 'supplier' ? 'মহাজন' : 'কাস্টমার')),
+      phone: escapeHtml(d.phone || '—'),
       lent: `৳${lent.toLocaleString('en-IN')}`,
       borrowed: `৳${borrowed.toLocaleString('en-IN')}`,
       status: statusHtml,
       balance: `<strong style="color: ${net > 0 ? '#15803d' : net < 0 ? '#b91c1c' : '#475569'};">৳${Math.abs(net).toLocaleString('en-IN')}</strong>`,
-      due: nextDue !== '—' ? `<span class="badge badge-amber">${nextDue}</span>` : '—'
+      due: nextDue !== '—' ? `<span class="badge badge-amber">${escapeHtml(nextDue)}</span>` : '—'
     };
   });
 
@@ -1037,7 +1123,7 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
     const d = Number(p.damagedQuantity || p.damagedStock) || 0;
     return {
       sl: `<strong>${idx + 1}</strong>`,
-      name: p.name,
+      name: escapeHtml(p.name),
       stock: `${s} টি`,
       cost: `৳${c.toLocaleString('en-IN')}`,
       val: `৳${(s * c).toLocaleString('en-IN')}`,
@@ -1065,8 +1151,8 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
     const net = (lent - repayLend) - (borrowed - repayBorrow);
     return {
       sl: `<strong>${idx + 1}</strong>`,
-      name: `<strong>${d.name}</strong> <span style="font-size:10px; color:#64748b;">(${d.phone || '—'})</span>`,
-      rel: d.relation || '',
+      name: `<strong>${escapeHtml(d.name)}</strong> <span style="font-size:10px; color:#64748b;">(${escapeHtml(d.phone || '—')})</span>`,
+      rel: escapeHtml(d.relation || ''),
       status: net > 0 ? '<span class="badge badge-green">পাবো</span>' : net < 0 ? '<span class="badge badge-red">দেবো</span>' : '<span class="badge badge-blue">পরিশোধিত</span>',
       due: `৳${Math.abs(net).toLocaleString('en-IN')}`
     };
@@ -1081,14 +1167,23 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
     { header: lang === 'bn' ? 'পেমেন্ট' : 'Method', key: 'method', align: 'center' },
     { header: lang === 'bn' ? 'মোট মূল্য (৳)' : 'Total', key: 'total', align: 'right' }
   ];
-  const salesRows = sortedSales.map((sl, idx) => ({
-    sl: `<strong>${idx + 1}</strong>`,
-    date: tryNormalizeDate(sl.date) || (sl.date || '').split('T')[0] || '—',
-    inv: sl.invoiceNo || `INV-${sl.id}`,
-    cust: sl.customerName || 'খুচরা ক্রেতা',
-    method: sl.paymentMethod || 'cash',
-    total: `<strong>৳${(Number(sl.grandTotal) || 0).toLocaleString('en-IN')}</strong>`
-  }));
+  const salesRows = buildRowsWithMonthlySubtotals({
+    items: sortedSales,
+    getDate: (sl) => sl.date,
+    getAmount: (sl) => Number(sl.grandTotal) || 0,
+    dateKey: 'date',
+    labelKey: 'cust',
+    amountKey: 'total',
+    lang,
+    mapRow: (sl, idx) => ({
+      sl: `<strong>${idx + 1}</strong>`,
+      date: escapeHtml(tryNormalizeDate(sl.date) || (sl.date || '').split('T')[0] || '—'),
+      inv: escapeHtml(sl.invoiceNo || `INV-${sl.id}`),
+      cust: escapeHtml(sl.customerName || 'খুচরা ক্রেতা'),
+      method: escapeHtml(sl.paymentMethod || 'cash'),
+      total: `<strong>৳${(Number(sl.grandTotal) || 0).toLocaleString('en-IN')}</strong>`
+    })
+  });
 
   const tables = [
     { sectionTitle: lang === 'bn' ? `📦 ইনভেন্টরি স্টক ও ড্যামেজ (${stockRows.length}টি)` : `Inventory & Damage (${stockRows.length})`, columns: stockCols, rows: stockRows },
@@ -1096,7 +1191,7 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
   ];
   if (salesRows.length > 0) {
     tables.push({
-      sectionTitle: lang === 'bn' ? `📈 বিক্রয় লেনদেন ইতিহাস — পুরনো থেকে নতুন (${salesRows.length}টি)` : `Sales Transactions (${salesRows.length})`,
+      sectionTitle: lang === 'bn' ? `📈 বিক্রয় লেনদেন ইতিহাস — পুরনো থেকে নতুন (${sortedSales.length}টি)` : `Sales Transactions (${sortedSales.length})`,
       columns: salesCols,
       rows: salesRows
     });
@@ -1106,11 +1201,11 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
     title: lang === 'bn' ? 'সম্পূর্ণ ব্যবসায়িক আর্থিক হিসাব ব্যাকআপ' : 'Full Business Financial Backup Report',
     subtitle: lang === 'bn' ? 'স্টক ভ্যালু, ড্যামেজ মূল্যায়ন, দেনা-পাওনা ও বিক্রয়ের পূর্ণাঙ্গ তালিকা' : 'Stock valuation, damage loss, receivables, liabilities and sales',
     periodLabel: salesSpan.label || '',
-    totalCount: stockRows.length + debtRows.length + salesRows.length,
+    totalCount: stockRows.length + debtRows.length + sortedSales.length,
     kpiCards,
     tables,
     summaryRows: [
-      { label: lang === 'bn' ? 'মোট পণ্য / দেনা-পাওনা / বিক্রয় এন্ট্রি:' : 'Total Records:', value: `${stockRows.length} / ${debtRows.length} / ${salesRows.length} টি` },
+      { label: lang === 'bn' ? 'মোট পণ্য / দেনা-পাওনা / বিক্রয় এন্ট্রি:' : 'Total Records:', value: `${stockRows.length} / ${debtRows.length} / ${sortedSales.length} টি` },
       { label: lang === 'bn' ? 'মোট স্টক মূলধন:' : 'Total Stock Capital:', value: `৳${totalStockCost.toLocaleString('en-IN')}` },
       { label: lang === 'bn' ? 'মোট বাজার পাওনা:' : 'Total Market Receivables:', value: `৳${totalReceivable.toLocaleString('en-IN')}` },
       { label: lang === 'bn' ? 'মোট দেনা (সাপ্লায়ার):' : 'Total Supplier Debt:', value: `৳${totalPayable.toLocaleString('en-IN')}` },
@@ -1123,7 +1218,7 @@ export const generateFullBusinessReportHtml = ({ products = [], debts = [], sale
 // Specialized Generator: Detailed Itemized Family Expenses Report
 export const generateFamilyExpenseReportHtml = ({ expenses = [], periodLabel = '', lang = 'bn' }) => {
   const sortedExpenses = sortByDateAscending(expenses, (e) => e.date);
-  const span = getDateSpan(sortedExpenses, (e) => e.date);
+  const span = getDateSpan(sortedExpenses, (e) => e.date, lang);
   const effectivePeriod = periodLabel || span.label || '';
   const total = sortedExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
   const kpiCards = [
@@ -1156,22 +1251,35 @@ export const generateFamilyExpenseReportHtml = ({ expenses = [], periodLabel = '
     { header: lang === 'bn' ? 'নোট' : 'Notes', key: 'note' }
   ];
 
-  const rows = sortedExpenses.map((item, idx) => ({
-    sl: `<strong>${idx + 1}</strong>`,
-    date: tryNormalizeDate(item.date) || item.date || '—',
-    folder: `<span class="badge badge-amber">${item.folder || item.category || 'গৃহস্থালি'}</span>`,
-    item: `<strong>${item.item || item.title || 'বাজার খরচ'}</strong>`,
-    member: item.member || item.person || item.spentBy || 'পরিবার',
-    qty: item.quantity ? `${item.quantity} ${item.unit || ''}` : '—',
-    amount: `<strong style="color: #ea580c;">৳${(Number(item.amount) || 0).toLocaleString('en-IN')}</strong>`,
-    note: item.note || '—'
-  }));
+  const rows = buildRowsWithMonthlySubtotals({
+    items: sortedExpenses,
+    getDate: (item) => item.date,
+    getAmount: (item) => Number(item.amount) || 0,
+    dateKey: 'date',
+    labelKey: 'item',
+    amountKey: 'amount',
+    lang,
+    mapRow: (item, idx) => ({
+      sl: `<strong>${idx + 1}</strong>`,
+      date: escapeHtml(tryNormalizeDate(item.date) || item.date || '—'),
+      folder: `<span class="badge badge-amber">${escapeHtml(item.folder || item.category || 'গৃহস্থালি')}</span>`,
+      item: `<strong>${escapeHtml(item.item || item.title || 'বাজার খরচ')}</strong>`,
+      member: escapeHtml(item.member || item.person || item.spentBy || 'পরিবার'),
+      qty: item.quantity ? escapeHtml(`${item.quantity} ${item.unit || ''}`.trim()) : '—',
+      amount: `<strong style="color: #ea580c;">৳${(Number(item.amount) || 0).toLocaleString('en-IN')}</strong>`,
+      note: escapeHtml(item.note || '—')
+    })
+  });
+
+  const subtitleText = sortedExpenses.length === 0
+    ? (lang === 'bn' ? 'এই সময়কালে কোনো লেনদেন পাওয়া যায়নি' : 'No transactions found for this period')
+    : (lang === 'bn'
+      ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${sortedExpenses.length} পর্যন্ত মোট ${sortedExpenses.length}টি ট্রানজেকশন)`
+      : `Chronological breakdown (${sortedExpenses.length} transactions)`);
 
   return buildModernDocumentHtml({
     title: lang === 'bn' ? 'পারিবারিক খরচের বিস্তারিত লাইন-বাই-লাইন হিসাব' : 'Detailed Family Household Expense Report',
-    subtitle: lang === 'bn'
-      ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${sortedExpenses.length} পর্যন্ত মোট ${sortedExpenses.length}টি ট্রানজেকশন)`
-      : `Chronological breakdown (${sortedExpenses.length} transactions)`,
+    subtitle: subtitleText,
     periodLabel: effectivePeriod,
     totalCount: sortedExpenses.length,
     kpiCards,
@@ -1198,15 +1306,20 @@ export const exportTableToPrintablePdf = ({
   const finalColumns = hasSerialCol || rows.length === 0
     ? columns
     : [{ header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: '__auto_sl', align: 'center' }, ...columns];
+  let seq = 0;
   const finalRows = hasSerialCol || rows.length === 0
     ? rows
-    : rows.map((r, idx) => ({ __auto_sl: `<strong>${idx + 1}</strong>`, ...r }));
+    : rows.map((r) => {
+        if (r?.__isSubtotal) return { __auto_sl: '∑', ...r };
+        seq += 1;
+        return { __auto_sl: `<strong>${seq}</strong>`, ...r };
+      });
 
   const html = buildModernDocumentHtml({
     title,
     subtitle,
     periodLabel,
-    totalCount: finalRows.length,
+    totalCount: finalRows.filter(r => !r?.__isSubtotal).length,
     kpiCards,
     tables: [{ columns: finalColumns, rows: finalRows }],
     summaryRows,
@@ -1257,8 +1370,10 @@ export const parseExcelFile = async (file) => {
     }
   }
 
-  const rawHeaders = rawRows[headerIndex].map(h => String(h || '').trim());
-  const dataRows = rawRows.slice(headerIndex + 1).filter(r => r && r.some(c => String(c).trim().length > 0));
+  const rawHeaders = rawRows[headerIndex].map(h => String(h || '').normalize('NFC').trim());
+  const dataRows = rawRows.slice(headerIndex + 1)
+    .filter(r => r && r.some(c => String(c).trim().length > 0))
+    .map(r => r.map(c => (typeof c === 'string' ? c.normalize('NFC') : c)));
 
   // Intelligent column detection
   const detectedMapping = {
@@ -1372,20 +1487,20 @@ export const parsePdfFile = async (file, onProgress) => {
   reportProgress(65, 'লাইন বাই লাইন লেনদেন ও তারিখ অ্যানালাইসিস শুরু...');
   const parsedRecords = [];
 
-  const monthNamesAlternation = 'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|জানু(?:য়ারি|য়ারি)?|ফেব্রু(?:য়ারি|য়ারি)?|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর';
+  const monthNamesAlternation = 'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|জানু(?:য়ারি|য়ারী|য়ারি|য়ারী)?|ফেব্রু(?:য়ারি|য়ারী|য়ারি|য়ারী)?|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|অগাস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসে(?:ম্বর)?';
 
-  // Robust Date regex: YYYY-MM-DD, DD/MM/YYYY, DD Mon YYYY, Mon DD YYYY (with Bengali/English support)
+  // Robust Date regex: YYYY-MM-DD, DD/MM/YYYY, DD Mon YYYY, Mon DD YYYY (with Bengali ordinals & dot abbreviations)
   const dateRegex = new RegExp(
-    `([0-9০-৯]{4}[-/.][0-9০-৯]{1,2}[-/.][0-9০-৯]{1,2}|[0-9০-৯]{1,2}[-/.][0-9০-৯]{1,2}[-/.][0-9০-৯]{2,4}|[0-9০-৯]{1,2}[-/\\s,]+(?:${monthNamesAlternation})[-/\\s,]+[0-9০-৯]{2,4}|(?:${monthNamesAlternation})[-/\\s,]+[0-9০-৯]{1,2}(?:st|nd|rd|th)?[-/\\s,]+[0-9০-৯]{2,4})`,
+    `([0-9০-৯]{4}[-/.][0-9০-৯]{1,2}[-/.][0-9০-৯]{1,2}|[0-9০-৯]{1,2}[-/.][0-9০-৯]{1,2}[-/.][0-9০-৯]{2,4}|[0-9০-৯]{1,2}(?:st|nd|rd|th|লা|রা|ই|শে|ঠা)?[-/\\s,]+(?:${monthNamesAlternation})\\.?[-/\\s,]+[0-9০-৯]{2,4}|(?:${monthNamesAlternation})\\.?[-/\\s,]+[0-9০-৯]{1,2}(?:st|nd|rd|th|লা|রা|ই|শে|ঠা)?[-/\\s,]+[0-9০-৯]{2,4})`,
     'i'
   );
-  // Standalone Month-Year header regex (e.g., "December 2025", "ডিসেম্বর ২০২৫", "2025-12")
+  // Standalone Month-Year header regex (e.g., "December 2025", "ডিসেম্বর ২০২৫", "2025-12", "২০২৫-১২")
   const monthYearHeaderRegex = new RegExp(
-    `(?:(?:${monthNamesAlternation})[-/\\s,]+[0-9০-৯]{4}|[0-9০-৯]{4}[-/](?:0?[1-9]|1[0-2])\\b)`,
+    `(?:(?:${monthNamesAlternation})\\.?[-/\\s,]+[0-9০-৯]{4}|[0-9০-৯]{4}[-/](?:[0০]?[1-9১-৯]|[1১][0-2০-২])(?=$|[^0-9০-৯]))`,
     'i'
   );
-  // Currency/Number regex: handles 1,500.00, ৳১,৫০০, 500, etc.
-  const numberRegex = /(?:[৳$€£]\s*)?([0-9০-৯]{1,3}(?:[, ][0-9০-৯]{3})*(?:\.[0-9০-৯]+)?|[0-9০-৯]+(?:\.[0-9০-৯]+)?)/g;
+  // Currency/Number regex: handles South-Asian lakh/crore grouping (1,50,000), international (1,500.00), and Bengali digits
+  const numberRegex = /(?:[৳$€£]\s*)?([0-9০-৯]{1,3}(?:,[0-9০-৯]{2,3})+(?:\.[0-9০-৯]+)?|[0-9০-৯]+(?:\.[0-9০-৯]+)?)/g;
 
   const isPrintTimestampLine = (text = '') => {
     const l = text.toLowerCase();
@@ -1433,7 +1548,7 @@ export const parsePdfFile = async (file, onProgress) => {
       reportProgress(lineProgress, `আইটেম ও টাকার বিবরণ আলাদাভাবে সংগ্রহ হচ্ছে (${idx}/${totalLines})...`);
     }
 
-    const trimmedLine = cleanOcrText(line.trim()).normalize('NFC');
+    const trimmedLine = cleanOcrText(line.normalize('NFC').trim());
     if (!trimmedLine) return;
 
     // 1. Ignore lines that are strictly page numbers, document titles or table headers
@@ -1458,7 +1573,7 @@ export const parsePdfFile = async (file, onProgress) => {
       lowerLine.startsWith('shared account') ||
       lowerLine.startsWith('flat list') ||
       lowerLine.includes('hisabkitab') ||
-      trimmedLine.match(/^(ক্রমিক|তারিখ|বিবরণ|নাম|পরিমাণ|দর|একক|মোট|খাত|ক্যাটাগরি|ধরন|ব্যক্তি|স্ট্যাটাস|sl|date|name|description|item|qty|amount|total|rate|person|type|status)\b/i)
+      trimmedLine.match(/^(?:ক্রমিক|তারিখ|বিবরণ|নাম|পরিমাণ|দর|একক|মোট|খাত|ক্যাটাগরি|ধরন|ব্যক্তি|স্ট্যাটাস|sl|date|name|description|item|qty|amount|total|rate|person|type|status)(?=$|[\s.,:;()[\]\-])/i)
     ) {
       // Only update contextual date from explicit statement period/month headers, never from print timestamps
       if (!isPrintTimestampLine(trimmedLine) && !lowerLine.includes('hisabkitab') && !lowerLine.includes('from:')) {
@@ -1533,7 +1648,7 @@ export const parsePdfFile = async (file, onProgress) => {
     // Example: 2026-10-13 অটো ভাড়া গোলঘর কিনছি Family Sajjad Hossan Expense ৳10 active
     // Example: 2026-09-01 বেতন Sajjad Hossan Income ৳20,000 active
     // ------------------------------------------------------------------
-    const hisabGhorPattern = /^(?:[#№]?\s*[0-9০-৯]+[.)\-\s]+)?([0-9০-৯]{4}[-/][0-9০-৯]{2}[-/][0-9০-৯]{2})\s+(.+?)\s+(Expense|Income)\s+[৳$]?\s*([0-9,]+(?:\.[0-9]+)?)(?:\s+(active|inactive))?$/i;
+    const hisabGhorPattern = /^(?:[#№]?\s*[0-9০-৯]+[.)\-\s]+)?([0-9০-৯]{4}[-/][0-9০-৯]{2}[-/][0-9০-৯]{2})\s+(.+?)\s+(Expense|Income)\s+[৳$]?\s*([0-9০-৯,]+(?:\.[0-9০-৯]+)?)(?:\s+(active|inactive))?$/i;
     const hisabGhorMatch = trimmedLine.match(hisabGhorPattern);
 
     if (hisabGhorMatch) {
@@ -1634,7 +1749,7 @@ export const parsePdfFile = async (file, onProgress) => {
     // Example: photo copy - sajjadhossan 31 August 2026 -BDT10.00
     // Example: auto vara bazer to sreenagar - Sajjad 22 August 2026 -BDT50.00
     // ------------------------------------------------------------------
-    const moneePattern = /^(.*?)\s*-\s*([a-zA-Z0-9_\u0980-\u09FF\s]+?)\s+([0-9০-৯]{1,2}\s+[a-zA-Z\u0980-\u09FF]+\s+[0-9০-৯]{2,4})\s+[-+]?\s*BDT\s*([0-9,]+(?:\.[0-9]+)?)$/i;
+    const moneePattern = /^(.*?)\s*-\s*([a-zA-Z0-9_\u0980-\u09FF\s]+?)\s+([0-9০-৯]{1,2}\s+[a-zA-Z\u0980-\u09FF.]+\s+[0-9০-৯]{2,4})\s+[-+]?\s*BDT\s*([0-9০-৯,]+(?:\.[0-9০-৯]+)?)$/i;
     const moneeMatch = trimmedLine.match(moneePattern);
 
     if (moneeMatch) {
@@ -1714,7 +1829,8 @@ export const parsePdfFile = async (file, onProgress) => {
       desc = desc.replace(/^[#№]?\s*[0-9০-৯]+[\.\)\-\:\s]+/i, '').trim();
       desc = desc
         .replace(/[৳$€£,]/g, '')
-        .replace(/\b(টাকা|টাকার|টাকায়|tk|bdt|taka|\/-)\b/gi, '')
+        .replace(/(?:^|[\s.,:;()[\]\-৳])(টাকা(?:র|য়)?|\/-)(?=$|[\s.,:;()[\]\-।])/gi, ' ')
+        .replace(/\b(tk|bdt|taka)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim();
 
@@ -1831,36 +1947,36 @@ export function parseAmountSafely(val) {
 }
 
 const MONTH_LOOKUP_TABLE = {
-  jan: '01', january: '01', 'জানু': '01', 'জানুয়ারি': '01', 'জানুয়ারি': '01',
-  feb: '02', february: '02', 'ফেব্রু': '02', 'ফেব্রুয়ারি': '02', 'ফেব্রুয়ারি': '02',
+  jan: '01', january: '01', 'জানু': '01', 'জানুয়ারি': '01', 'জানুয়ারী': '01',
+  feb: '02', february: '02', 'ফেব্রু': '02', 'ফেব্রুয়ারি': '02', 'ফেব্রুয়ারী': '02',
   mar: '03', march: '03', 'মার্চ': '03',
   apr: '04', april: '04', 'এপ্রিল': '04',
   may: '05', 'মে': '05',
   jun: '06', june: '06', 'জুন': '06',
   jul: '07', july: '07', 'জুলাই': '07',
   aug: '08', august: '08', 'আগস্ট': '08', 'অগাস্ট': '08',
-  sep: '09', sept: '09', september: '09', 'সেপ্টেম্বর': '09',
-  oct: '10', october: '10', 'অক্টোবর': '10',
-  nov: '11', november: '11', 'নভেম্বর': '11',
-  dec: '12', december: '12', 'ডিসেম্বর': '12'
+  sep: '09', sept: '09', september: '09', 'সেপ্টে': '09', 'সেপ্টেম্বর': '09',
+  oct: '10', october: '10', 'অক্টো': '10', 'অক্টোবর': '10',
+  nov: '11', november: '11', 'নভে': '11', 'নভেম্বর': '11',
+  dec: '12', december: '12', 'ডিসে': '12', 'ডিসেম্বর': '12'
 };
 
 function resolveMonthToken(token) {
   if (!token) return null;
   const norm = String(token).normalize('NFC').toLowerCase().replace(/[.,]/g, '').trim();
   if (MONTH_LOOKUP_TABLE[norm]) return MONTH_LOOKUP_TABLE[norm];
-  // Match English 3-letter prefix only for ASCII month names
   if (/^[a-z]+$/.test(norm)) {
     const p3 = norm.slice(0, 3);
-    if (MONTH_LOOKUP_TABLE[p3]) return MONTH_LOOKUP_TABLE[p3];
-  }
-  // Match Bengali prefix safely
-  for (const [k, v] of Object.entries(MONTH_LOOKUP_TABLE)) {
-    if (norm.startsWith(k) || k.startsWith(norm)) {
-      if (norm.length >= 2) return v;
-    }
+    return MONTH_LOOKUP_TABLE[p3] || null;
   }
   return null;
+}
+
+function isValidCalendarDate(yearNum, monthNum, dayNum) {
+  if (!Number.isInteger(yearNum) || !Number.isInteger(monthNum) || !Number.isInteger(dayNum)) return false;
+  if (monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) return false;
+  const dt = new Date(yearNum, monthNum - 1, dayNum);
+  return dt.getFullYear() === yearNum && dt.getMonth() === monthNum - 1 && dt.getDate() === dayNum;
 }
 
 export function tryExtractMonthYear(str) {
@@ -1874,7 +1990,7 @@ export function tryExtractMonthYear(str) {
     if (mNum >= 1 && mNum <= 12) return `${ym[1]}-${String(mNum).padStart(2, '0')}-01`;
   }
 
-  const textYm = clean.match(/^([a-zA-Z\u0980-\u09FF]+)[-\s,]+(\d{4})$/);
+  const textYm = clean.match(/^([a-zA-Z\u0980-\u09FF]+)\.?[-\s,]+(\d{4})$/);
   if (textYm) {
     const m = resolveMonthToken(textYm[1]);
     if (m) return `${textYm[2]}-${m}-01`;
@@ -1885,9 +2001,12 @@ export function tryExtractMonthYear(str) {
 export function tryNormalizeDate(str) {
   if (!str) return null;
   try {
-    // 1. JavaScript Date instance
+    // 1. JavaScript Date instance (local calendar parts prevent UTC off-by-one shift)
     if (str instanceof Date && !isNaN(str.getTime())) {
-      return str.toISOString().split('T')[0];
+      const y = str.getFullYear();
+      const m = String(str.getMonth() + 1).padStart(2, '0');
+      const d = String(str.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
     }
 
     // 2. Excel Numeric Serial Date (e.g. 45200 ~ 2023+)
@@ -1905,36 +2024,40 @@ export function tryNormalizeDate(str) {
     // ISO timestamp prefix: YYYY-MM-DDTHH...
     const isoPrefix = clean.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
     if (isoPrefix) {
+      const yNum = parseInt(isoPrefix[1], 10);
       const mNum = parseInt(isoPrefix[2], 10);
       const dNum = parseInt(isoPrefix[3], 10);
-      if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+      if (isValidCalendarDate(yNum, mNum, dNum)) {
         return `${isoPrefix[1]}-${isoPrefix[2]}-${isoPrefix[3]}`;
       }
+      return null;
     }
 
-    // Check for "15 May 2026", "15-May-2026", "15 Dec, 2025", "১৫ ডিসেম্বর ২০২৫"
-    const textMonthMatch = clean.match(/^(\d{1,2})(?:st|nd|rd|th)?[-/\s,]+([a-zA-Z\u0980-\u09FF]+)[-/\s,]+(\d{2,4})$/);
+    // Check for "15 May 2026", "15-May-2026", "15 Dec, 2025", "১৫ই ডিসেম্বর ২০২৫"
+    const textMonthMatch = clean.match(/^(\d{1,2})(?:st|nd|rd|th|লা|রা|ই|শে|ঠা)?[-/\s,]+([a-zA-Z\u0980-\u09FF]+)\.?[-/\s,]+(\d{2,4})$/);
     if (textMonthMatch) {
       const month = resolveMonthToken(textMonthMatch[2]);
       if (month) {
         const dayNum = parseInt(textMonthMatch[1], 10);
-        if (dayNum >= 1 && dayNum <= 31) {
-          let year = textMonthMatch[3];
-          if (year.length === 2) year = `20${year}`;
+        let year = textMonthMatch[3];
+        if (year.length === 2) year = `20${year}`;
+        const yNum = parseInt(year, 10);
+        if (isValidCalendarDate(yNum, parseInt(month, 10), dayNum)) {
           return `${year}-${month}-${String(dayNum).padStart(2, '0')}`;
         }
       }
     }
 
     // Check for "May 15, 2026" or "ডিসেম্বর ১৫, ২০২৫"
-    const monthFirstMatch = clean.match(/^([a-zA-Z\u0980-\u09FF]+)[-/\s,]+(\d{1,2})(?:st|nd|rd|th)?[-/\s,]+(\d{2,4})$/);
+    const monthFirstMatch = clean.match(/^([a-zA-Z\u0980-\u09FF]+)\.?[-/\s,]+(\d{1,2})(?:st|nd|rd|th|লা|রা|ই|শে|ঠা)?[-/\s,]+(\d{2,4})$/);
     if (monthFirstMatch) {
       const month = resolveMonthToken(monthFirstMatch[1]);
       if (month) {
         const dayNum = parseInt(monthFirstMatch[2], 10);
-        if (dayNum >= 1 && dayNum <= 31) {
-          let year = monthFirstMatch[3];
-          if (year.length === 2) year = `20${year}`;
+        let year = monthFirstMatch[3];
+        if (year.length === 2) year = `20${year}`;
+        const yNum = parseInt(year, 10);
+        if (isValidCalendarDate(yNum, parseInt(month, 10), dayNum)) {
           return `${year}-${month}-${String(dayNum).padStart(2, '0')}`;
         }
       }
@@ -1944,25 +2067,26 @@ export function tryNormalizeDate(str) {
     if (parts.length === 3 && parts.every(p => /^\d+$/.test(p))) {
       // YYYY-MM-DD
       if (parts[0].length === 4) {
+        const yNum = parseInt(parts[0], 10);
         const mNum = parseInt(parts[1], 10);
         const dNum = parseInt(parts[2], 10);
-        if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+        if (isValidCalendarDate(yNum, mNum, dNum)) {
           return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
         }
       }
       // DD-MM-YYYY or MM-DD-YYYY
       if (parts[2].length === 4 || parts[2].length === 2) {
         const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        const yNum = parseInt(year, 10);
         const p0 = parseInt(parts[0], 10);
         const p1 = parseInt(parts[1], 10);
-        // Default DD-MM-YYYY unless middle part > 12 (then MM-DD-YYYY)
         let day = p0;
         let month = p1;
         if (p1 > 12 && p0 >= 1 && p0 <= 12) {
           month = p0;
           day = p1;
         }
-        if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        if (isValidCalendarDate(yNum, month, day)) {
           return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         }
       }
@@ -1979,7 +2103,7 @@ export function normalizeDate(str) {
 
 export function guessFolderFromText(text, destinationType = 'family') {
   if (!text) return destinationType === 'biz_expense' ? 'অন্যান্য ব্যবসায়িক খরচ' : 'গৃহস্থালি ও নিত্য কেনাকাটা';
-  const t = String(text).toLowerCase();
+  const t = String(text).normalize('NFC').toLowerCase();
 
   // Gas, Cylinder, LPG, Electricity, Water, Utilities
   if (
@@ -2001,7 +2125,7 @@ export function guessFolderFromText(text, destinationType = 'family') {
     t.includes('চাল') || t.includes('তেল') || t.includes('বাজার') || t.includes('মাছ') ||
     t.includes('সবজি') || t.includes('ডিম') || t.includes('grocery') || t.includes('মুরগি') ||
     t.includes('মাংস') || t.includes('গোশত') || t.includes('ডাল') || t.includes('আলু') ||
-    t.includes('পেঁয়াজ') || t.includes('মসলা') || t.includes('দুধ') || t.includes('চিনি')
+    t.includes('পেঁয়াজ') || t.includes('মসলা') || t.includes('দুধ') || t.includes('চিনি')
   ) {
     return destinationType === 'biz_expense' ? 'দোকান ও টিফিন খরচ' : 'গৃহস্থালি ও নিত্য কেনাকাটা';
   }
@@ -2022,7 +2146,7 @@ export function guessFolderFromText(text, destinationType = 'family') {
   }
 
   // Transport, Travel, Fuel
-  if (t.includes('গাড়ি') || t.includes('সিএনজি') || t.includes('রিকশা') || t.includes('উবার') || t.includes('পাঠাও') || t.includes('তেল/অকটেন') || t.includes('ফুয়েল') || t.includes('পেট্রোল') || t.includes('ডিজেল') || t.includes('যাতায়াত')) {
+  if (t.includes('গাড়ি') || t.includes('সিএনজি') || t.includes('রিকশা') || t.includes('উবার') || t.includes('পাঠাও') || t.includes('তেল/অকটেন') || t.includes('ফুয়েল') || t.includes('পেট্রোল') || t.includes('ডিজেল') || t.includes('যাতায়াত')) {
     return destinationType === 'biz_expense' ? 'যাতায়াত ও পরিবহন খরচ' : 'যাতায়াত ও পরিবহন';
   }
 
@@ -2036,8 +2160,8 @@ export function guessFolderFromText(text, destinationType = 'family') {
 
 export function cleanOcrText(str) {
   if (!str) return '';
-  let res = String(str).trim();
-  res = res.replace(/ভা\s+ড়া/g, 'ভাড়া');
+  let res = String(str).normalize('NFC').trim();
+  res = res.replace(/ভা\s+ড়া/g, 'ভাড়া');
   res = res.replace(/লে\s+বু/g, 'লেবু');
   res = res.replace(/রশুভা/g, 'রসুন');
   res = res.replace(/রি\s+মি/g, 'রিমি');
@@ -2046,7 +2170,7 @@ export function cleanOcrText(str) {
 }
 
 export function guessPersonFromText(text, fallbackMember = '') {
-  const combined = `${text || ''} ${fallbackMember || ''}`.toLowerCase();
+  const combined = `${text || ''} ${fallbackMember || ''}`.normalize('NFC').toLowerCase();
   
   if (combined.includes('arham') || combined.includes('আরহাম')) return 'আরহাম (Arham)';
   if (combined.includes('rimi') || combined.includes('রিমি') || combined.includes('রি মি')) return 'রিমি (Rimi)';
@@ -2070,22 +2194,22 @@ export function guessFolderAndSubFolder(text, destinationType = 'family') {
     };
   }
 
-  const t = String(text).toLowerCase();
+  const t = String(text).normalize('NFC').toLowerCase();
 
   // 1. যাতায়াত ও পরিবহন (Transport & Travel)
   if (
-    t.includes('auto') || t.includes('vara') || t.includes('ভাড়া') || t.includes('ভা ড়া') ||
+    t.includes('auto') || t.includes('vara') || t.includes('ভাড়া') || t.includes('ভা ড়া') ||
     t.includes('honda') || t.includes('mottogram') || t.includes('sreenagar') || t.includes('sologhor') ||
     t.includes('dawan') || t.includes('jawa asa') || t.includes('rickshaw') || t.includes('রিকশা') ||
     t.includes('c to s') || t.includes('m to s') || t.includes('উবার') || t.includes('পাঠাও') ||
-    t.includes('সিএনজি') || t.includes('বাস') || t.includes('তেল/অকটেন') || t.includes('ফুয়েল') ||
+    t.includes('সিএনজি') || t.includes('বাস') || t.includes('তেল/অকটেন') || t.includes('ফুয়েল') ||
     t.includes('পেট্রোল') || t.includes('যাতায়াত') || t.includes('গাড়ি')
   ) {
     const folder = destinationType === 'biz_expense' ? 'যাতায়াত ও পরিবহন খরচ' : 'যাতায়াত ও পরিবহন';
     let subFolder = 'লোকাল যাতায়াত';
     if (t.includes('honda') || t.includes('বাইক')) subFolder = 'হোন্ডা / বাইক ভাড়া';
     else if (t.includes('auto') || t.includes('অটো')) subFolder = 'অটো রিকশা ভাড়া';
-    else if (t.includes('fuel') || t.includes('তেল') || t.includes('পেট্রোল')) subFolder = 'জ্বালানি ও ফুয়েল';
+    else if (t.includes('fuel') || t.includes('তেল') || t.includes('পেট্রোল')) subFolder = 'জ্বালানি ও ফুয়েল';
     return { folder, subFolder };
   }
 
@@ -2130,7 +2254,7 @@ export function guessFolderAndSubFolder(text, destinationType = 'family') {
     t.includes('চাল') || t.includes('তেল') || t.includes('বাজার') || t.includes('মাছ') ||
     t.includes('সবজি') || t.includes('ডিম') || t.includes('grocery') || t.includes('মুরগি') ||
     t.includes('মাংস') || t.includes('গোশত') || t.includes('ডাল') || t.includes('আলু') ||
-    t.includes('পেঁয়াজ') || t.includes('মসলা') || t.includes('দুধ') || t.includes('চিনি') ||
+    t.includes('পেঁয়াজ') || t.includes('মসলা') || t.includes('দুধ') || t.includes('চিনি') ||
     t.includes('morgi') || t.includes('farom') || t.includes('dim') || t.includes('dudh') ||
     t.includes('gorur') || t.includes('morich') || t.includes('sosha') || t.includes('sosa') ||
     t.includes('gajor') || t.includes('bitroot') || t.includes('লেবু') || t.includes('লে বু') ||

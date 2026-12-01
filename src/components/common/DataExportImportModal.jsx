@@ -46,6 +46,8 @@ import {
   generateFullBusinessReportHtml,
   generateFamilyExpenseReportHtml,
   buildModernDocumentHtml,
+  buildRowsWithMonthlySubtotals,
+  escapeHtml,
   sortByDateAscending,
   getDateSpan,
   tryNormalizeDate,
@@ -170,7 +172,9 @@ export const DataExportImportModal = ({
   // EXPORT STATE
   const [exportTarget, setExportTarget] = useState(initialTarget);
   const [exportFormat, setExportFormat] = useState('pdf'); // 'excel' | 'pdf'
-  const [exportDateRange, setExportDateRange] = useState('all'); // 'all' | 'this_month' | 'last_month'
+  const [exportDateRange, setExportDateRange] = useState('all'); // 'all' | 'this_month' | 'last_month' | 'custom'
+  const [exportCustomStart, setExportCustomStart] = useState('');
+  const [exportCustomEnd, setExportCustomEnd] = useState('');
 
   // IN-APP DOCUMENT PREVIEW STATE (Android Freeze-Proof)
   const [previewDoc, setPreviewDoc] = useState(null); // { title, subtitle, html, exportTarget }
@@ -187,8 +191,18 @@ export const DataExportImportModal = ({
   }, [businessDebts, personalDebts]);
 
   // Handle Android Hardware Back Button & Escape Key
+  const isPreviewOpen = Boolean(previewDoc);
+  const closePreviewDoc = React.useCallback(() => {
+    setPreviewDoc(null);
+    try {
+      if (window.history.state?.modal === 'pdf_preview') {
+        window.history.back();
+      }
+    } catch {}
+  }, []);
+
   React.useEffect(() => {
-    if (!previewDoc) return;
+    if (!isPreviewOpen) return;
     try {
       window.history.pushState({ modal: 'pdf_preview' }, '');
     } catch {}
@@ -197,7 +211,7 @@ export const DataExportImportModal = ({
       setPreviewDoc(null);
     };
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setPreviewDoc(null);
+      if (e.key === 'Escape') closePreviewDoc();
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -206,7 +220,7 @@ export const DataExportImportModal = ({
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [previewDoc]);
+  }, [isPreviewOpen, closePreviewDoc]);
 
   // IMPORT STATE
   const [importFile, setImportFile] = useState(null);
@@ -426,30 +440,41 @@ export const DataExportImportModal = ({
   };
 
   // ----------------------------------------------------
+  // Shared normalized date-range filter (rejects invalid/missing dates when a filter is active)
+  const filterByExportRange = React.useCallback((dateStr, range = exportDateRange, customStart = exportCustomStart, customEnd = exportCustomEnd) => {
+    if (range === 'all') return true;
+    const norm = tryNormalizeDate(dateStr);
+    if (!norm) return false;
+
+    if (range === 'custom') {
+      if (customStart && norm < customStart) return false;
+      if (customEnd && norm > customEnd) return false;
+      return true;
+    }
+
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const thisMonthPrefix = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+    const lastMonthDate = new Date(currentYear, currentMonth - 2, 1);
+    const lastMonthPrefix = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+    if (range === 'this_month') return norm.startsWith(thisMonthPrefix);
+    if (range === 'last_month') return norm.startsWith(lastMonthPrefix);
+    return true;
+  }, [exportDateRange, exportCustomStart, exportCustomEnd]);
+
   // ----------------------------------------------------
   // EXPORT EXECUTION
   // ----------------------------------------------------
   const handleExecuteExport = () => {
     try {
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const currentMonth = now.getMonth();
+      if (exportDateRange === 'custom' && exportCustomStart && exportCustomEnd && exportCustomStart > exportCustomEnd) {
+        showToast(lang === 'bn' ? 'শুরুর তারিখ শেষের তারিখের চেয়ে বড় হতে পারবে না।' : 'Start date cannot be after end date.', 'warning');
+        return;
+      }
 
-      // Filter by date range
-      const filterByDate = (dateStr) => {
-        if (!dateStr || exportDateRange === 'all') return true;
-        const d = new Date(dateStr);
-        if (isNaN(d.getTime())) return true;
-
-        if (exportDateRange === 'this_month') {
-          return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-        } else if (exportDateRange === 'last_month') {
-          const lastMonth = currentMonth === 0 ? 11 : currentMonth - 1;
-          const lastMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
-          return d.getFullYear() === lastMonthYear && d.getMonth() === lastMonth;
-        }
-        return true;
-      };
+      const filterByDate = (dateStr) => filterByExportRange(dateStr, exportDateRange, exportCustomStart, exportCustomEnd);
 
       if (exportFormat === 'excel') {
         if (exportTarget === 'business_inventory') {
@@ -459,29 +484,37 @@ export const DataExportImportModal = ({
           exportDebtsExcel(allDebts, lang);
           showToast(lang === 'bn' ? 'দেনা-পাওনা খাতার এক্সেল ফাইল ডাউনলোড সম্পন্ন!' : 'Debts ledger exported');
         } else if (exportTarget === 'full_business') {
-          exportFullBusinessExcel({ products, debts: allDebts, salesHistory, lang });
+          const filteredSales = sortByDateAscending(salesHistory.filter(s => filterByDate(s.date)), (s) => s.date);
+          exportFullBusinessExcel({ products, debts: allDebts, salesHistory: filteredSales, lang });
           showToast(lang === 'bn' ? 'সম্পূর্ণ ব্যবসায়িক আর্থিক ব্যাকআপ এক্সেল ডাউনলোড সম্পন্ন!' : 'Full business backup exported');
         } else if (exportTarget === 'family') {
-          const filtered = personalExpenses.filter(e => e.type === 'family' && filterByDate(e.date));
+          const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'family' && filterByDate(e.date)), (e) => e.date);
           exportFamilyExpensesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'পারিবারিক বিস্তারিত খরচের এক্সেল ফাইল ডাউনলোড সম্পন্ন!' : 'Family expenses exported');
         } else if (exportTarget === 'daily') {
-          const filtered = personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date));
+          const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date)), (e) => e.date);
           exportDailyExpensesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'দৈনিক খরচের এক্সেল ফাইল ডাউনলোড সম্পন্ন!' : 'Daily expenses exported');
         } else if (exportTarget === 'events') {
-          const filtered = personalExpenses.filter(e => e.eventId && filterByDate(e.date));
+          const filtered = sortByDateAscending(personalExpenses.filter(e => e.eventId && filterByDate(e.date)), (e) => e.date);
           exportFamilyExpensesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'ইভেন্ট খরচের এক্সেল ফাইল ডাউনলোড সম্পন্ন!' : 'Event expenses exported');
         } else if (exportTarget === 'business_sales') {
-          const filtered = salesHistory.filter(s => filterByDate(s.date));
+          const filtered = sortByDateAscending(salesHistory.filter(s => filterByDate(s.date)), (s) => s.date);
           exportBusinessSalesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'বিক্রয় খাতা এক্সেল ডাউনলোড সম্পন্ন!' : 'Sales history exported');
         }
       } else {
         // PDF Export via Modern In-App Preview Engine (Freeze-Proof on Android)
         let title = '';
-        const subtitle = lang === 'bn' ? `হিসাবের সময়কাল: ${exportDateRange === 'all' ? 'সকল লেনদেন' : exportDateRange === 'this_month' ? 'চলতি মাস' : 'গত মাস'}` : `Period: ${exportDateRange}`;
+        const rangeLabelBn = exportDateRange === 'all'
+          ? 'সকল লেনদেন'
+          : exportDateRange === 'this_month'
+            ? 'চলতি মাস'
+            : exportDateRange === 'last_month'
+              ? 'গত মাস'
+              : `${exportCustomStart || 'শুরু'} থেকে ${exportCustomEnd || 'বর্তমান'}`;
+        const subtitle = lang === 'bn' ? `হিসাবের সময়কাল: ${rangeLabelBn}` : `Period: ${exportDateRange}`;
         let generatedHtml = '';
 
         if (exportTarget === 'business_inventory') {
@@ -516,18 +549,29 @@ export const DataExportImportModal = ({
             { header: lang === 'bn' ? 'আইটেম' : 'Item', key: 'item' },
             { header: lang === 'bn' ? 'টাকা (৳)' : 'Amount (৳)', key: 'amount', align: 'right' }
           ];
-          const rows = filtered.map((item, idx) => ({
-            sl: `<strong>${idx + 1}</strong>`,
-            date: tryNormalizeDate(item.date) || item.date || '—',
-            cat: item.category || 'সাধারণ',
-            item: item.item || item.title || 'দৈনিক খরচ',
-            amount: `৳${(Number(item.amount) || 0).toLocaleString('en-IN')}`
-          }));
+          const rows = buildRowsWithMonthlySubtotals({
+            items: filtered,
+            getDate: (item) => item.date,
+            getAmount: (item) => Number(item.amount) || 0,
+            dateKey: 'date',
+            labelKey: 'item',
+            amountKey: 'amount',
+            lang,
+            mapRow: (item, idx) => ({
+              sl: `<strong>${idx + 1}</strong>`,
+              date: escapeHtml(tryNormalizeDate(item.date) || item.date || '—'),
+              cat: escapeHtml(item.category || 'সাধারণ'),
+              item: escapeHtml(item.item || item.title || 'দৈনিক খরচ'),
+              amount: `৳${(Number(item.amount) || 0).toLocaleString('en-IN')}`
+            })
+          });
           generatedHtml = buildModernDocumentHtml({
             title,
-            subtitle: lang === 'bn'
-              ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি ট্রানজেকশন)`
-              : `Sorted oldest to newest (${filtered.length} transactions)`,
+            subtitle: filtered.length === 0
+              ? (lang === 'bn' ? 'এই সময়কালে কোনো দৈনিক খরচ পাওয়া যায়নি' : 'No daily expenses found')
+              : (lang === 'bn'
+                ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি ট্রানজেকশন)`
+                : `Sorted oldest to newest (${filtered.length} transactions)`),
             periodLabel: span.label,
             totalCount: filtered.length,
             tables: [{ sectionTitle: lang === 'bn' ? `🛒 দৈনন্দিন খরচের তালিকা (মোট ${filtered.length}টি)` : `Daily Expenses (${filtered.length})`, columns: cols, rows }],
@@ -553,19 +597,30 @@ export const DataExportImportModal = ({
             { header: lang === 'bn' ? 'পেমেন্ট মেথড' : 'Payment Method', key: 'method' },
             { header: lang === 'bn' ? 'মোট মূল্য (৳)' : 'Total (৳)', key: 'total', align: 'right' }
           ];
-          const rows = filtered.map((s, idx) => ({
-            sl: `<strong>${idx + 1}</strong>`,
-            inv: s.invoiceNo || `INV-${s.id}`,
-            date: tryNormalizeDate(s.date) || (s.date || '').split('T')[0] || '—',
-            cust: s.customerName || 'খুচরা ক্রেতা',
-            method: s.paymentMethod || 'cash',
-            total: `৳${(Number(s.grandTotal) || 0).toLocaleString('en-IN')}`
-          }));
+          const rows = buildRowsWithMonthlySubtotals({
+            items: filtered,
+            getDate: (s) => s.date,
+            getAmount: (s) => Number(s.grandTotal) || 0,
+            dateKey: 'date',
+            labelKey: 'cust',
+            amountKey: 'total',
+            lang,
+            mapRow: (s, idx) => ({
+              sl: `<strong>${idx + 1}</strong>`,
+              inv: escapeHtml(s.invoiceNo || `INV-${s.id}`),
+              date: escapeHtml(tryNormalizeDate(s.date) || (s.date || '').split('T')[0] || '—'),
+              cust: escapeHtml(s.customerName || 'খুচরা ক্রেতা'),
+              method: escapeHtml(s.paymentMethod || 'cash'),
+              total: `৳${(Number(s.grandTotal) || 0).toLocaleString('en-IN')}`
+            })
+          });
           generatedHtml = buildModernDocumentHtml({
             title,
-            subtitle: lang === 'bn'
-              ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি বিক্রয়)`
-              : `Sorted oldest to newest (${filtered.length} sales)`,
+            subtitle: filtered.length === 0
+              ? (lang === 'bn' ? 'এই সময়কালে কোনো বিক্রয় লেনদেন পাওয়া যায়নি' : 'No sales transactions found')
+              : (lang === 'bn'
+                ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি বিক্রয়)`
+                : `Sorted oldest to newest (${filtered.length} sales)`),
             periodLabel: span.label,
             totalCount: filtered.length,
             tables: [{ sectionTitle: lang === 'bn' ? `📈 বিক্রয় লেনদেন তালিকা (মোট ${filtered.length}টি)` : `Sales Transactions (${filtered.length})`, columns: cols, rows }],
@@ -587,7 +642,9 @@ export const DataExportImportModal = ({
           subtitle,
           html: generatedHtml,
           exportTarget,
-          dateRange: exportDateRange
+          dateRange: exportDateRange,
+          customStart: exportCustomStart,
+          customEnd: exportCustomEnd
         });
       }
     } catch (err) {
@@ -1670,9 +1727,11 @@ export const DataExportImportModal = ({
                   const isSelected = exportTarget === item.id;
                   const Icon = item.icon;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={item.id}
                       onClick={() => setExportTarget(item.id)}
+                      aria-pressed={isSelected}
                       style={{
                         padding: '12px 14px',
                         borderRadius: '12px',
@@ -1682,13 +1741,15 @@ export const DataExportImportModal = ({
                         display: 'flex',
                         alignItems: 'center',
                         gap: '12px',
+                        textAlign: 'left',
+                        minHeight: '44px',
                         transition: 'all 0.15s ease'
                       }}
                     >
                       <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: `${item.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                         <Icon size={18} style={{ color: item.color }} />
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                         <span style={{ fontSize: '0.86rem', fontWeight: isSelected ? '800' : '700', color: 'var(--text-main)' }}>
                           {item.label}
                         </span>
@@ -1698,14 +1759,14 @@ export const DataExportImportModal = ({
                           </span>
                         )}
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </div>
 
             {/* Step 2: Format & Date Range */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '12px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', marginBottom: '6px', color: 'var(--text-main)' }}>
                   {lang === 'bn' ? '২. এক্সপোর্ট ফরম্যাট' : '2. Export Format'}
@@ -1760,18 +1821,51 @@ export const DataExportImportModal = ({
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', marginBottom: '6px', color: 'var(--text-main)' }}>
+                <label htmlFor="hk-export-date-range" style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', marginBottom: '6px', color: 'var(--text-main)' }}>
                   {lang === 'bn' ? '৩. সময়কাল (তারিখ সীমা)' : '3. Date Range'}
                 </label>
                 <select
+                  id="hk-export-date-range"
                   value={exportDateRange}
                   onChange={(e) => setExportDateRange(e.target.value)}
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', fontSize: '0.88rem' }}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', fontSize: '16px', minHeight: '44px' }}
                 >
                   <option value="all">{lang === 'bn' ? 'সব সময়ের সকল লেনদেন' : 'All Time Records'}</option>
                   <option value="this_month">{lang === 'bn' ? 'চলতি মাস' : 'Current Month'}</option>
                   <option value="last_month">{lang === 'bn' ? 'গত মাস' : 'Previous Month'}</option>
+                  <option value="custom">{lang === 'bn' ? '📆 কাস্টম তারিখ সীমা (হতে → পর্যন্ত)' : '📆 Custom Date Range'}</option>
                 </select>
+
+                {exportDateRange === 'custom' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '8px', marginTop: '8px' }}>
+                    <div>
+                      <label htmlFor="hk-export-custom-start" style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
+                        {lang === 'bn' ? 'শুরুর তারিখ:' : 'From Date:'}
+                      </label>
+                      <input
+                        id="hk-export-custom-start"
+                        type="date"
+                        value={exportCustomStart}
+                        max={exportCustomEnd || undefined}
+                        onChange={(e) => setExportCustomStart(e.target.value)}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', fontSize: '16px', minHeight: '44px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="hk-export-custom-end" style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
+                        {lang === 'bn' ? 'শেষের তারিখ:' : 'To Date:'}
+                      </label>
+                      <input
+                        id="hk-export-custom-end"
+                        type="date"
+                        value={exportCustomEnd}
+                        min={exportCustomStart || undefined}
+                        onChange={(e) => setExportCustomEnd(e.target.value)}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', fontSize: '16px', minHeight: '44px', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2593,9 +2687,9 @@ export const DataExportImportModal = ({
                         </span>
                       )}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       {dynamicMonthGroups.length > 1 && (
-                        <div style={{ display: 'flex', gap: '4px' }}>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             onClick={() => handleSelectMonth('all')}
@@ -2639,7 +2733,7 @@ export const DataExportImportModal = ({
                     </div>
                   </div>
 
-                  <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                  <div style={{ maxHeight: '320px', overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
                       <thead>
                         <tr style={{ background: 'var(--bg-main)', position: 'sticky', top: 0, borderBottom: '1px solid var(--border-color)', zIndex: 10 }}>
@@ -2661,7 +2755,9 @@ export const DataExportImportModal = ({
                             ? candidateRows
                             : candidateRows.filter(r => r.month === selectedMonthFilter || (r.date && r.date.startsWith(selectedMonthFilter)));
                           return visibleRows.map((r, idx) => {
-                          const dateObj = r.date ? new Date(r.date) : null;
+                          const normDate = tryNormalizeDate(r.date);
+                          const dateParts = normDate ? normDate.split('-').map(Number) : null;
+                          const dateObj = dateParts ? new Date(dateParts[0], dateParts[1] - 1, dateParts[2]) : null;
                           const monthName = dateObj && !isNaN(dateObj.getTime())
                             ? dateObj.toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-US', { month: 'short', year: 'numeric' })
                             : '';
@@ -3334,6 +3430,9 @@ export const DataExportImportModal = ({
         {/* In-App Interactive PDF/Report Preview Modal (Android Freeze-Proof) */}
         {previewDoc && (
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={previewDoc.title || 'Report Preview'}
             style={{
               position: 'fixed',
               top: 0,
@@ -3344,7 +3443,8 @@ export const DataExportImportModal = ({
               backdropFilter: 'blur(8px)',
               zIndex: 100000,
               display: 'flex',
-              flexDirection: 'column'
+              flexDirection: 'column',
+              paddingBottom: 'env(safe-area-inset-bottom, 0px)'
             }}
           >
             {/* Sticky Mobile-Friendly Header with Safe Back Button */}
@@ -3353,25 +3453,31 @@ export const DataExportImportModal = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '12px 16px',
+                paddingTop: 'max(12px, env(safe-area-inset-top))',
+                paddingBottom: '12px',
+                paddingLeft: 'max(16px, env(safe-area-inset-left))',
+                paddingRight: 'max(16px, env(safe-area-inset-right))',
                 backgroundColor: '#0f172a',
                 color: '#ffffff',
                 borderBottom: '1px solid #334155',
                 boxShadow: '0 4px 14px rgba(0,0,0,0.4)',
                 zIndex: 10,
                 gap: '10px',
-                flexWrap: 'wrap'
+                flexWrap: 'wrap',
+                flexShrink: 0
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
                 <button
                   type="button"
-                  onClick={() => setPreviewDoc(null)}
+                  onClick={closePreviewDoc}
+                  aria-label={lang === 'bn' ? 'ফিরে যান বা বন্ধ করুন' : 'Back or Close'}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: '8px 14px',
+                    padding: '10px 14px',
+                    minHeight: '44px',
                     backgroundColor: '#ef4444',
                     color: '#ffffff',
                     border: 'none',
@@ -3385,7 +3491,7 @@ export const DataExportImportModal = ({
                   <X size={18} />
                   <span>{lang === 'bn' ? '✕ ফিরে যান' : '✕ Back / Close'}</span>
                 </button>
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: '0.98rem', fontWeight: '800', color: '#f8fafc' }}>
                     {previewDoc.title}
                   </div>
@@ -3397,24 +3503,26 @@ export const DataExportImportModal = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => {
+                    const rangeFilter = (dStr) => filterByExportRange(dStr, previewDoc.dateRange || 'all', previewDoc.customStart || '', previewDoc.customEnd || '');
                     if (previewDoc.exportTarget === 'business_inventory') {
                       exportBusinessProductsExcel(products, lang);
                     } else if (previewDoc.exportTarget === 'debts') {
                       exportDebtsExcel(allDebts, lang);
                     } else if (previewDoc.exportTarget === 'full_business') {
-                      exportFullBusinessExcel({ products, debts: allDebts, salesHistory, lang });
+                      const filteredSales = sortByDateAscending(salesHistory.filter(s => rangeFilter(s.date)), (s) => s.date);
+                      exportFullBusinessExcel({ products, debts: allDebts, salesHistory: filteredSales, lang });
                     } else if (previewDoc.exportTarget === 'family') {
-                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'family'), (e) => e.date);
+                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'family' && rangeFilter(e.date)), (e) => e.date);
                       exportFamilyExpensesExcel(filtered, lang);
                     } else if (previewDoc.exportTarget === 'daily') {
-                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily'), (e) => e.date);
+                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily' && rangeFilter(e.date)), (e) => e.date);
                       exportDailyExpensesExcel(filtered, lang);
                     } else if (previewDoc.exportTarget === 'business_sales') {
-                      const sortedSales = sortByDateAscending(salesHistory, (s) => s.date);
+                      const sortedSales = sortByDateAscending(salesHistory.filter(s => rangeFilter(s.date)), (s) => s.date);
                       exportBusinessSalesExcel(sortedSales, lang);
                     }
                     showToast(lang === 'bn' ? 'Excel ব্যাকআপ ফাইল ডাউনলোড সম্পন্ন!' : 'Downloaded Excel backup!', 'success');
@@ -3423,7 +3531,8 @@ export const DataExportImportModal = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: '8px 14px',
+                    padding: '10px 14px',
+                    minHeight: '44px',
                     backgroundColor: '#10b981',
                     color: '#ffffff',
                     border: 'none',
@@ -3447,7 +3556,8 @@ export const DataExportImportModal = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: '8px 16px',
+                    padding: '10px 16px',
+                    minHeight: '44px',
                     backgroundColor: '#0f766e',
                     color: '#ffffff',
                     border: 'none',
@@ -3478,6 +3588,7 @@ export const DataExportImportModal = ({
               <iframe
                 title="Report Document Preview"
                 srcDoc={previewDoc.html}
+                sandbox="allow-modals"
                 style={{
                   width: '100%',
                   maxWidth: '920px',

@@ -45,6 +45,7 @@ import {
 } from '../../services/personalFinanceEngine';
 import { showConfirmDialog, showPromptDialog } from '../../services/dialogService';
 import { isPersonalExpenseTombstoned } from '../../services/cloudStateSyncService';
+import { tryNormalizeDate } from '../../services/exportImportService';
 
 export const PersonalDashboard = () => {
   const {
@@ -74,6 +75,16 @@ export const PersonalDashboard = () => {
   const [showGroceryModal, setShowGroceryModal] = useState(false);
   const [showMultiWalletModal, setShowMultiWalletModal] = useState(false);
   const [showNetWorthModal, setShowNetWorthModal] = useState(false);
+  const [showLifetimeAnalyticsModal, setShowLifetimeAnalyticsModal] = useState(false);
+
+  React.useEffect(() => {
+    if (!showLifetimeAnalyticsModal) return;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setShowLifetimeAnalyticsModal(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [showLifetimeAnalyticsModal]);
   const [walletRefreshKey, setWalletRefreshKey] = useState(0);
   const [showQuickIncomeModal, setShowQuickIncomeModal] = useState(false);
   const [quickIncomeForm, setQuickIncomeForm] = useState({
@@ -224,22 +235,45 @@ export const PersonalDashboard = () => {
   const lifetimeExpenseMeta = useMemo(() => {
     let dailySum = 0;
     let familySum = 0;
+    let datedSum = 0;
     const validDates = [];
+    const monthMap = {};
     activePersonalExpenses.forEach((e) => {
       const amt = Number(e.amount) || 0;
       if (e.type === 'family') familySum += amt;
       else dailySum += amt;
-      if (e.date && /^\d{4}-\d{2}-\d{2}/.test(String(e.date))) {
-        validDates.push(String(e.date).slice(0, 10));
+      const dStr = tryNormalizeDate(e.date);
+      if (dStr) {
+        validDates.push(dStr);
+        datedSum += amt;
+        const mKey = dStr.slice(0, 7);
+        if (!monthMap[mKey]) {
+          monthMap[mKey] = { monthKey: mKey, total: 0, count: 0 };
+        }
+        monthMap[mKey].total += amt;
+        monthMap[mKey].count += 1;
       }
     });
     validDates.sort();
+    const monthlyBreakdown = Object.values(monthMap).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    const maxMonthTotal = monthlyBreakdown.reduce((m, r) => Math.max(m, r.total), 0);
+    const monthlyAverage = monthlyBreakdown.length > 0
+      ? Math.round(datedSum / monthlyBreakdown.length)
+      : 0;
+    const peakMonth = monthlyBreakdown.reduce(
+      (best, curr) => (!best || curr.total > best.total ? curr : best),
+      null
+    );
     return {
       dailySum,
       familySum,
       count: activePersonalExpenses.length,
       minDate: validDates[0] || '',
-      maxDate: validDates[validDates.length - 1] || ''
+      maxDate: validDates[validDates.length - 1] || '',
+      monthlyBreakdown,
+      maxMonthTotal,
+      monthlyAverage,
+      peakMonth
     };
   }, [activePersonalExpenses]);
 
@@ -365,10 +399,12 @@ export const PersonalDashboard = () => {
     const d7 = new Date(now);
     d7.setDate(now.getDate() - 7);
     const weekAgoStr = toYMD(d7);
-    const q = (tableSearchQuery || '').toLowerCase().trim();
+    const bnToEn = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+    const q = (tableSearchQuery || '').normalize('NFC').toLowerCase().trim();
+    const qDigits = q.replace(/[০-৯]/g, ch => bnToEn[ch] || ch);
 
     return activePersonalExpenses.filter(e => {
-      const d = e.date || '';
+      const d = tryNormalizeDate(e.date) || e.date || '';
       let matchesTime = true;
       if (tableTimeframe === 'today') matchesTime = d.startsWith(todayStr);
       else if (tableTimeframe === 'week') matchesTime = d >= weekAgoStr && d <= todayStr;
@@ -380,12 +416,12 @@ export const PersonalDashboard = () => {
       if (!matchesTime) return false;
 
       if (!q) return true;
-      const itemTitle = String(e.item || e.title || '').toLowerCase();
-      const cat = String(e.category || '').toLowerCase();
-      const folder = String(e.folder || '').toLowerCase();
-      const note = String(e.note || '').toLowerCase();
+      const itemTitle = String(e.item || e.title || '').normalize('NFC').toLowerCase();
+      const cat = String(e.category || '').normalize('NFC').toLowerCase();
+      const folder = String(e.folder || '').normalize('NFC').toLowerCase();
+      const note = String(e.note || '').normalize('NFC').toLowerCase();
       const amt = String(e.amount || '');
-      return itemTitle.includes(q) || cat.includes(q) || folder.includes(q) || note.includes(q) || amt.includes(q);
+      return itemTitle.includes(q) || cat.includes(q) || folder.includes(q) || note.includes(q) || amt.includes(qDigits);
     });
   }, [activePersonalExpenses, tableTimeframe, customSelectedMonth, tableSearchQuery, now, thisMonthPrefix, lastMonthPrefix, thisYearPrefix]);
 
@@ -1038,6 +1074,17 @@ export const PersonalDashboard = () => {
       {/* 💎 Lifetime Total Expense Hero Highlight Card */}
       <div
         className="glass-card glow-card"
+        onClick={() => setShowLifetimeAnalyticsModal(true)}
+        role="button"
+        tabIndex={0}
+        aria-haspopup="dialog"
+        aria-label={lang === 'bn' ? `লাইফটাইম মোট খরচ ${totalAllTimeExpense} টাকা — মাসিক গড় ও চার্ট দেখতে চাপুন` : `Lifetime Total Expense ${totalAllTimeExpense} — View monthly analytics`}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setShowLifetimeAnalyticsModal(true);
+          }
+        }}
         style={{
           padding: '18px 20px',
           borderRadius: '18px',
@@ -1049,7 +1096,8 @@ export const PersonalDashboard = () => {
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '14px'
+          gap: '14px',
+          cursor: 'pointer'
         }}
       >
         <div style={{ minWidth: 0, flex: '1 1 240px' }}>
@@ -1135,6 +1183,9 @@ export const PersonalDashboard = () => {
           </div>
           <div style={{ fontSize: '0.72rem', fontWeight: '800', color: totalAllTimeNetBalance >= 0 ? '#34d399' : '#f87171' }}>
             {lang === 'bn' ? 'সর্বমোট নিট ব্যালেন্স:' : 'All-Time Net:'} ৳{totalAllTimeNetBalance.toLocaleString('en-IN')}
+          </div>
+          <div style={{ fontSize: '0.72rem', fontWeight: '800', color: '#38bdf8', marginTop: '2px' }}>
+            📊 {lang === 'bn' ? 'মাসিক গড় ও চার্ট দেখুন →' : 'View Monthly Chart →'}
           </div>
         </div>
       </div>
@@ -1324,7 +1375,7 @@ export const PersonalDashboard = () => {
       </div>
 
       {/* Grid: Charts & Savings Goals */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem', marginBottom: '1.75rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '1.25rem', marginBottom: '1.75rem' }}>
         
         {/* Category Breakdown Progress */}
         <div className="glass-card">
@@ -1334,11 +1385,12 @@ export const PersonalDashboard = () => {
           </h3>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {categoryTotals.map((item, idx) => {
+            {(() => {
               const catTotalSum = categoryTotals.reduce((s, c) => s + c.total, 0) || totalExpense || 1;
+              return categoryTotals.map((item) => {
               const pct = catTotalSum > 0 ? Math.round((item.total / catTotalSum) * 100) : 0;
               return (
-                <div key={idx}>
+                <div key={item.key}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '4px' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: item.color }} />
@@ -1353,7 +1405,8 @@ export const PersonalDashboard = () => {
                   </div>
                 </div>
               );
-            })}
+              });
+            })()}
           </div>
         </div>
 
@@ -1876,6 +1929,124 @@ export const PersonalDashboard = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 📊 Lifetime Monthly Breakdown & Average Analytics Modal */}
+      {showLifetimeAnalyticsModal && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lifetime-analytics-title"
+          style={{
+            zIndex: 9999,
+            paddingTop: 'max(16px, env(safe-area-inset-top))',
+            paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+            paddingLeft: 'max(16px, env(safe-area-inset-left))',
+            paddingRight: 'max(16px, env(safe-area-inset-right))'
+          }}
+          onClick={(e) => { if (e.target === e.currentTarget) setShowLifetimeAnalyticsModal(false); }}
+        >
+          <div
+            className="modal-content animate-slide-up"
+            style={{
+              maxWidth: '640px',
+              width: '100%',
+              maxHeight: 'calc(100dvh - max(32px, calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 16px)))',
+              overflowY: 'auto',
+              padding: '18px 20px',
+              borderRadius: '18px',
+              background: 'var(--bg-card)',
+              border: '1.5px solid rgba(139, 92, 246, 0.45)',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.55)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '14px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+              <div style={{ minWidth: 0 }}>
+                <h3 id="lifetime-analytics-title" style={{ margin: 0, fontSize: '1.08rem', fontWeight: '800', color: 'var(--text-main)' }}>
+                  📊 {lang === 'bn' ? 'লাইফটাইম খরচের মাসভিত্তিক বিশ্লেষণ' : 'Lifetime Monthly Expense Analytics'}
+                </h3>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  {lang === 'bn' ? 'পুরনো মাস থেকে বর্তমান মাস পর্যন্ত তুলনামূলক চিত্র ও মাসিক গড়' : 'Chronological month-by-month comparison & average'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                onClick={() => setShowLifetimeAnalyticsModal(false)}
+                style={{ borderRadius: '50%', minWidth: '44px', minHeight: '44px', flexShrink: 0 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Summary KPIs */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '16px' }}>
+              <div style={{ background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: '700' }}>{lang === 'bn' ? 'মাসিক গড় খরচ' : 'Monthly Average'}</div>
+                <div style={{ fontSize: '1.15rem', fontWeight: '900', color: '#38bdf8', fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
+                  ৳{lifetimeExpenseMeta.monthlyAverage.toLocaleString('en-IN')}
+                </div>
+              </div>
+              <div style={{ background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: '700' }}>{lang === 'bn' ? 'সক্রিয় মাস সংখ্যা' : 'Active Months'}</div>
+                <div style={{ fontSize: '1.15rem', fontWeight: '900', color: '#a78bfa', fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
+                  {lifetimeExpenseMeta.monthlyBreakdown.length} {lang === 'bn' ? 'মাস' : 'Months'}
+                </div>
+              </div>
+              <div style={{ background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: '700' }}>{lang === 'bn' ? 'সর্বোচ্চ খরচের মাস' : 'Peak Month'}</div>
+                <div style={{ fontSize: '0.92rem', fontWeight: '900', color: '#f87171', marginTop: '2px' }}>
+                  {lifetimeExpenseMeta.peakMonth ? getMonthNameBengali(lifetimeExpenseMeta.peakMonth.monthKey) : '—'}
+                </div>
+                {lifetimeExpenseMeta.peakMonth && (
+                  <div style={{ fontSize: '0.74rem', color: '#f87171', fontFamily: 'var(--font-mono)', fontWeight: '700' }}>
+                    ৳{lifetimeExpenseMeta.peakMonth.total.toLocaleString('en-IN')}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Monthly Bar Chart */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {lifetimeExpenseMeta.monthlyBreakdown.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                  {lang === 'bn' ? 'এখনো কোনো তারিখের খরচ রেকর্ড করা হয়নি।' : 'No dated expense records found.'}
+                </div>
+              ) : (
+                lifetimeExpenseMeta.monthlyBreakdown.map((m, idx) => {
+                  const pct = lifetimeExpenseMeta.maxMonthTotal > 0
+                    ? Math.max(4, Math.round((m.total / lifetimeExpenseMeta.maxMonthTotal) * 100))
+                    : 0;
+                  return (
+                    <div key={m.monthKey} style={{ background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '10px 12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: '800', color: 'var(--text-main)' }}>
+                          {idx + 1}. {getMonthNameBengali(m.monthKey)} <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '600' }}>({m.count}টি)</span>
+                        </span>
+                        <span style={{ fontSize: '0.92rem', fontWeight: '900', color: '#f87171', fontFamily: 'var(--font-mono)' }}>
+                          ৳{m.total.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <div style={{ width: '100%', height: '8px', borderRadius: '9999px', background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: '100%',
+                            borderRadius: '9999px',
+                            background: 'linear-gradient(90deg, #8b5cf6, #ef4444)',
+                            transition: 'width 0.35s ease'
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

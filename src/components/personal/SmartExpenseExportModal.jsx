@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Download,
   Copy,
@@ -9,13 +9,17 @@ import {
   FileText,
   Calendar,
   Layers,
-  ArrowUpDown,
-  Filter,
-  Sparkles,
-  Share2
+  ArrowUpDown
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { buildModernDocumentHtml, getDateSpan, tryNormalizeDate } from '../../services/exportImportService';
+import {
+  buildModernDocumentHtml,
+  buildRowsWithMonthlySubtotals,
+  escapeHtml,
+  getDateSpan,
+  sortByDateAscending,
+  tryNormalizeDate
+} from '../../services/exportImportService';
 import { printHtmlContent } from '../../services/printService';
 
 export default function SmartExpenseExportModal({ isOpen, onClose }) {
@@ -26,36 +30,53 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
 
   const [searchKeyword, setSearchKeyword] = useState('');
   const [selectedMonth, setSelectedMonth] = useState('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [groupBy, setGroupBy] = useState('month'); // 'month' | 'product' | 'price'
-  const [sortDirection, setSortDirection] = useState('asc'); // 'asc' | 'desc' (default oldest -> newest)
+  const [sortDirection] = useState('asc'); // 'asc' | 'desc' (oldest -> newest)
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
 
   // Extract unique available months (oldest -> newest)
   const availableMonths = useMemo(() => {
     const monthsSet = new Set();
     personalExpenses.forEach(exp => {
-      if (exp.date && exp.date.length >= 7) {
-        monthsSet.add(exp.date.slice(0, 7));
+      const norm = tryNormalizeDate(exp.date);
+      if (norm) {
+        monthsSet.add(norm.slice(0, 7));
       }
     });
     return Array.from(monthsSet).sort();
   }, [personalExpenses]);
 
-  // Filter and sort items based on keyword and selected month
+  // Filter and sort items based on keyword and selected month / custom range
   const filteredItems = useMemo(() => {
     let items = personalExpenses.filter(exp => {
-      // Month filter
-      if (selectedMonth !== 'all' && (!exp.date || !exp.date.startsWith(selectedMonth))) {
+      const norm = tryNormalizeDate(exp.date);
+      // Month / Custom date range filter
+      if (selectedMonth === 'custom') {
+        if (!norm) return false;
+        if (customStartDate && norm < customStartDate) return false;
+        if (customEndDate && norm > customEndDate) return false;
+      } else if (selectedMonth !== 'all' && (!norm || !norm.startsWith(selectedMonth))) {
         return false;
       }
-      // Text keyword filter
+      // Text keyword filter (NFC normalized)
       if (searchKeyword.trim()) {
-        const kw = searchKeyword.trim().toLowerCase();
-        const itemMatch = (exp.item || exp.title || '').toLowerCase().includes(kw);
-        const folderMatch = (exp.folder || '').toLowerCase().includes(kw);
-        const memberMatch = (exp.person || exp.member || '').toLowerCase().includes(kw);
-        const noteMatch = (exp.note || '').toLowerCase().includes(kw);
-        const dateMatch = (exp.date || '').includes(kw);
+        const kw = searchKeyword.trim().normalize('NFC').toLowerCase();
+        const itemMatch = (exp.item || exp.title || '').normalize('NFC').toLowerCase().includes(kw);
+        const folderMatch = (exp.folder || '').normalize('NFC').toLowerCase().includes(kw);
+        const memberMatch = (exp.person || exp.member || '').normalize('NFC').toLowerCase().includes(kw);
+        const noteMatch = (exp.note || '').normalize('NFC').toLowerCase().includes(kw);
+        const dateMatch = (norm || exp.date || '').toLowerCase().includes(kw);
         if (!itemMatch && !folderMatch && !memberMatch && !noteMatch && !dateMatch) {
           return false;
         }
@@ -72,21 +93,22 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
       });
     } else {
       items.sort((a, b) => {
-        const dateA = a.date || '';
-        const dateB = b.date || '';
+        const dateA = tryNormalizeDate(a.date) || '9999-99-99';
+        const dateB = tryNormalizeDate(b.date) || '9999-99-99';
         return sortDirection === 'desc' ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB);
       });
     }
 
     return items;
-  }, [personalExpenses, selectedMonth, searchKeyword, groupBy, sortDirection]);
+  }, [personalExpenses, selectedMonth, customStartDate, customEndDate, searchKeyword, groupBy, sortDirection]);
 
   // Grouped results based on selected mode
   const groupedData = useMemo(() => {
     if (groupBy === 'month') {
       const groups = {};
       filteredItems.forEach(item => {
-        const m = (item.date && item.date.length >= 7) ? item.date.slice(0, 7) : 'অন্যান্য';
+        const norm = tryNormalizeDate(item.date);
+        const m = norm ? norm.slice(0, 7) : 'অন্যান্য';
         if (!groups[m]) groups[m] = { title: m, items: [], total: 0 };
         groups[m].items.push(item);
         groups[m].total += (Number(item.amount) || 0);
@@ -120,11 +142,12 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
 
   const getMonthNameBengali = (yyyyMm) => {
     if (!yyyyMm || yyyyMm === 'all') return 'সকল মাস';
+    if (yyyyMm === 'custom') return `${customStartDate || 'শুরু'} থেকে ${customEndDate || 'বর্তমান'}`;
     const parts = yyyyMm.split('-');
     if (parts.length !== 2) return yyyyMm;
     const monthNum = parseInt(parts[1], 10);
     const monthsBn = [
-      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
       'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'
     ];
     return `${monthsBn[monthNum - 1] || parts[1]} ${parts[0]}`;
@@ -214,7 +237,8 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
 
   // Print / Save as Clean A4 PDF with 1, 2, 3 serials & chronological order
   const handlePrint = () => {
-    const span = getDateSpan(filteredItems, (it) => it.date);
+    const orderedItems = sortByDateAscending(filteredItems, (it) => it.date);
+    const span = getDateSpan(orderedItems, (it) => it.date, lang);
     const cols = [
       { header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: 'sl', align: 'center' },
       { header: lang === 'bn' ? 'তারিখ' : 'Date', key: 'date' },
@@ -223,25 +247,37 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
       { header: lang === 'bn' ? 'ব্যক্তি' : 'Member', key: 'person' },
       { header: lang === 'bn' ? 'টাকার পরিমাণ (৳)' : 'Amount', key: 'amount', align: 'right' }
     ];
-    const rows = filteredItems.map((it, idx) => ({
-      sl: `<strong>${idx + 1}</strong>`,
-      date: tryNormalizeDate(it.date) || it.date || '—',
-      item: `<strong>${it.item || it.title || 'খরচ'}</strong>`,
-      folder: it.folder || it.category || 'সাধারণ',
-      person: it.person || it.member || '—',
-      amount: `<strong>৳${Number(it.amount || 0).toLocaleString('en-IN')}</strong>`
-    }));
+    const rows = buildRowsWithMonthlySubtotals({
+      items: orderedItems,
+      getDate: (it) => it.date,
+      getAmount: (it) => Number(it.amount) || 0,
+      dateKey: 'date',
+      labelKey: 'item',
+      amountKey: 'amount',
+      lang,
+      mapRow: (it, idx) => ({
+        sl: `<strong>${idx + 1}</strong>`,
+        date: escapeHtml(tryNormalizeDate(it.date) || it.date || '—'),
+        item: `<strong>${escapeHtml(it.item || it.title || 'খরচ')}</strong>`,
+        folder: escapeHtml(it.folder || it.category || 'সাধারণ'),
+        person: escapeHtml(it.person || it.member || '—'),
+        amount: `<strong>৳${Number(it.amount || 0).toLocaleString('en-IN')}</strong>`
+      })
+    });
     const title = lang === 'bn' ? 'পারিবারিক ও দৈনিক খরচের PDF রিপোর্ট' : 'Personal & Family Expense PDF Report';
+    const filterLabel = selectedMonth === 'all' ? 'সকল মাস' : getMonthNameBengali(selectedMonth);
     const html = buildModernDocumentHtml({
       title,
-      subtitle: lang === 'bn'
-        ? `ফিল্টার: ${selectedMonth === 'all' ? 'সকল মাস' : getMonthNameBengali(selectedMonth)} • ১ থেকে ${filteredItems.length} পর্যন্ত মোট ${filteredItems.length}টি ট্রানজেকশন`
-        : `Filter: ${selectedMonth} (${filteredItems.length} transactions)`,
+      subtitle: orderedItems.length === 0
+        ? (lang === 'bn' ? `ফিল্টার: ${filterLabel} • কোনো লেনদেন পাওয়া যায়নি` : `Filter: ${filterLabel} • No transactions`)
+        : (lang === 'bn'
+          ? `ফিল্টার: ${filterLabel} • ১ থেকে ${orderedItems.length} পর্যন্ত মোট ${orderedItems.length}টি ট্রানজেকশন`
+          : `Filter: ${filterLabel} (${orderedItems.length} transactions)`),
       periodLabel: span.label,
-      totalCount: filteredItems.length,
-      tables: [{ sectionTitle: lang === 'bn' ? `📋 ট্রানজেকশনের তালিকা (মোট ${filteredItems.length}টি)` : `Transactions (${filteredItems.length})`, columns: cols, rows }],
+      totalCount: orderedItems.length,
+      tables: [{ sectionTitle: lang === 'bn' ? `📋 ট্রানজেকশনের তালিকা (মোট ${orderedItems.length}টি)` : `Transactions (${orderedItems.length})`, columns: cols, rows }],
       summaryRows: [
-        { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${filteredItems.length} টি` },
+        { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${orderedItems.length} টি` },
         { label: lang === 'bn' ? 'সর্বমোট খরচ:' : 'Total Expense:', value: `৳${totalAmount.toLocaleString('en-IN')}` }
       ],
       lang
@@ -253,6 +289,9 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="smart-expense-export-title"
       style={{
         position: 'fixed',
         inset: 0,
@@ -262,7 +301,11 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px',
+        overflowY: 'auto',
+        paddingTop: 'max(16px, env(safe-area-inset-top))',
+        paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(16px, env(safe-area-inset-left))',
+        paddingRight: 'max(16px, env(safe-area-inset-right))',
         animation: 'fadeIn 0.2s ease-out'
       }}
       onClick={(e) => {
@@ -273,7 +316,7 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         style={{
           width: '100%',
           maxWidth: '840px',
-          maxHeight: '92vh',
+          maxHeight: 'calc(100dvh - max(32px, calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px) + 16px)))',
           backgroundColor: 'var(--surface-color, #1e2230)',
           borderRadius: '20px',
           border: '1px solid var(--border-color, rgba(255, 255, 255, 0.12))',
@@ -287,15 +330,17 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         {/* Header */}
         <div
           style={{
-            padding: '20px 24px',
+            padding: '16px 20px',
             borderBottom: '1px solid var(--border-color, rgba(255, 255, 255, 0.08))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            flexShrink: 0,
+            gap: '10px',
             background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(30, 34, 48, 0.8) 100%)'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
             <div
               style={{
                 width: '44px',
@@ -306,16 +351,17 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                flexShrink: 0,
                 border: '1px solid rgba(99, 102, 241, 0.35)'
               }}
             >
               <Download size={22} />
             </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700 }}>
+            <div style={{ minWidth: 0 }}>
+              <h3 id="smart-expense-export-title" style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
                 {lang === 'bn' ? 'স্মার্ট খরচ এক্সপোর্ট (Smart Expense Export)' : 'Smart Expense Export'}
               </h3>
-              <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: '#94a3b8' }}>
+              <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>
                 {lang === 'bn'
                   ? 'মান্থ-ওয়াইজ, প্রোডাক্ট-ওয়াইজ ও প্রাইস-ওয়াইজ সাজিয়ে টেক্সট বা এক্সেলে এক্সপোর্ট করুন।'
                   : 'Export transactions sorted by month, product, or price into text or Excel.'}
@@ -324,14 +370,21 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
           </div>
 
           <button
+            type="button"
             onClick={onClose}
+            aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
             style={{
               background: 'none',
               border: 'none',
               color: '#94a3b8',
               cursor: 'pointer',
-              padding: '8px',
-              borderRadius: '8px'
+              minWidth: '44px',
+              minHeight: '44px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: '8px',
+              flexShrink: 0
             }}
           >
             <X size={20} />
@@ -341,12 +394,13 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         {/* Control Toolbar */}
         <div
           style={{
-            padding: '16px 24px',
+            padding: '14px 20px',
             backgroundColor: 'rgba(0, 0, 0, 0.15)',
             borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '12px'
+            gap: '12px',
+            flexShrink: 0
           }}
         >
           {/* Row 1: Search & Month Filter */}
@@ -393,6 +447,9 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
                 <option value="all" style={{ backgroundColor: '#1e2230', color: '#fff' }}>
                   📅 {lang === 'bn' ? 'সকল মাসের খরচ' : 'All Months'}
                 </option>
+                <option value="custom" style={{ backgroundColor: '#1e2230', color: '#fff' }}>
+                  📆 {lang === 'bn' ? 'কাস্টম তারিখ সীমা (হতে → পর্যন্ত)' : 'Custom Date Range'}
+                </option>
                 {availableMonths.map(m => (
                   <option key={m} value={m} style={{ backgroundColor: '#1e2230', color: '#fff' }}>
                     {getMonthNameBengali(m)}
@@ -401,6 +458,37 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               </select>
             </div>
           </div>
+
+          {selectedMonth === 'custom' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 160px' }}>
+                <label htmlFor="smart-exp-custom-start" style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', marginBottom: '2px' }}>
+                  {lang === 'bn' ? 'শুরুর তারিখ:' : 'From:'}
+                </label>
+                <input
+                  id="smart-exp-custom-start"
+                  type="date"
+                  value={customStartDate}
+                  max={customEndDate || undefined}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  style={{ width: '100%', padding: '8px 10px', minHeight: '44px', borderRadius: '8px', backgroundColor: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.14)', color: '#fff', fontSize: '16px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div style={{ flex: '1 1 160px' }}>
+                <label htmlFor="smart-exp-custom-end" style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', marginBottom: '2px' }}>
+                  {lang === 'bn' ? 'শেষের তারিখ:' : 'To:'}
+                </label>
+                <input
+                  id="smart-exp-custom-end"
+                  type="date"
+                  value={customEndDate}
+                  min={customStartDate || undefined}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  style={{ width: '100%', padding: '8px 10px', minHeight: '44px', borderRadius: '8px', backgroundColor: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.14)', color: '#fff', fontSize: '16px', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Row 2: Grouping Modes & Actions */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -411,9 +499,12 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               </span>
 
               <button
+                type="button"
+                aria-pressed={groupBy === 'month'}
                 onClick={() => setGroupBy('month')}
                 style={{
-                  padding: '6px 12px',
+                  padding: '8px 12px',
+                  minHeight: '44px',
                   borderRadius: '8px',
                   border: 'none',
                   backgroundColor: groupBy === 'month' ? '#6366f1' : 'rgba(255, 255, 255, 0.06)',
@@ -431,9 +522,12 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               </button>
 
               <button
+                type="button"
+                aria-pressed={groupBy === 'product'}
                 onClick={() => setGroupBy('product')}
                 style={{
-                  padding: '6px 12px',
+                  padding: '8px 12px',
+                  minHeight: '44px',
                   borderRadius: '8px',
                   border: 'none',
                   backgroundColor: groupBy === 'product' ? '#6366f1' : 'rgba(255, 255, 255, 0.06)',
@@ -451,9 +545,12 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               </button>
 
               <button
+                type="button"
+                aria-pressed={groupBy === 'price'}
                 onClick={() => setGroupBy('price')}
                 style={{
-                  padding: '6px 12px',
+                  padding: '8px 12px',
+                  minHeight: '44px',
                   borderRadius: '8px',
                   border: 'none',
                   backgroundColor: groupBy === 'price' ? '#6366f1' : 'rgba(255, 255, 255, 0.06)',
@@ -502,9 +599,9 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               </p>
             </div>
           ) : (
-            groupedData.map((group, gIdx) => (
+            groupedData.map((group) => (
               <div
-                key={gIdx}
+                key={`${groupBy}-${group.title}`}
                 style={{
                   borderRadius: '14px',
                   backgroundColor: 'rgba(255, 255, 255, 0.03)',
@@ -584,13 +681,14 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         {/* Footer Actions */}
         <div
           style={{
-            padding: '16px 24px',
+            padding: '14px 20px',
             borderTop: '1px solid rgba(255, 255, 255, 0.08)',
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '12px',
+            gap: '10px',
+            flexShrink: 0,
             backgroundColor: 'rgba(0, 0, 0, 0.25)'
           }}
         >
