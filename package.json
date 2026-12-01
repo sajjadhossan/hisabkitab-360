@@ -1,7 +1,7 @@
 {
   "name": "hisabkitab-360",
   "private": true,
-  "version": "2.4.11",
+  "version": "2.4.12",
   "homepage": "https://hisabkitab360.netlify.app",
   "main": "electron/main.cjs",
   "scripts": {

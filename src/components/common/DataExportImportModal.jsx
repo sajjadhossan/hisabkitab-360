@@ -41,6 +41,11 @@ import {
   exportBusinessSalesExcel,
   exportDebtsExcel,
   exportFullBusinessExcel,
+  exportExpensesCsv,
+  exportBusinessSalesCsv,
+  exportBusinessProductsCsv,
+  exportDebtsCsv,
+  exportFullBusinessCsv,
   generateStockReportHtml,
   generateDebtReportHtml,
   generateFullBusinessReportHtml,
@@ -171,7 +176,7 @@ export const DataExportImportModal = ({
 
   // EXPORT STATE
   const [exportTarget, setExportTarget] = useState(initialTarget);
-  const [exportFormat, setExportFormat] = useState('pdf'); // 'excel' | 'pdf'
+  const [exportFormat, setExportFormat] = useState('pdf'); // 'excel' | 'csv' | 'pdf'
   const [exportDateRange, setExportDateRange] = useState('all'); // 'all' | 'this_month' | 'last_month' | 'custom'
   const [exportCustomStart, setExportCustomStart] = useState('');
   const [exportCustomEnd, setExportCustomEnd] = useState('');
@@ -467,7 +472,7 @@ export const DataExportImportModal = ({
   // ----------------------------------------------------
   // EXPORT EXECUTION
   // ----------------------------------------------------
-  const handleExecuteExport = () => {
+  const handleExecuteExport = async () => {
     try {
       if (exportDateRange === 'custom' && exportCustomStart && exportCustomEnd && exportCustomStart > exportCustomEnd) {
         showToast(lang === 'bn' ? 'শুরুর তারিখ শেষের তারিখের চেয়ে বড় হতে পারবে না।' : 'Start date cannot be after end date.', 'warning');
@@ -503,6 +508,34 @@ export const DataExportImportModal = ({
           const filtered = sortByDateAscending(salesHistory.filter(s => filterByDate(s.date)), (s) => s.date);
           exportBusinessSalesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'বিক্রয় খাতা এক্সেল ডাউনলোড সম্পন্ন!' : 'Sales history exported');
+        }
+      } else if (exportFormat === 'csv') {
+        if (exportTarget === 'business_inventory') {
+          await exportBusinessProductsCsv(products);
+          showToast(lang === 'bn' ? 'দোকানের স্টক ও ক্ষতি সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Inventory CSV exported');
+        } else if (exportTarget === 'debts') {
+          await exportDebtsCsv(allDebts);
+          showToast(lang === 'bn' ? 'দেনা-পাওনা খাতার সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Debts CSV exported');
+        } else if (exportTarget === 'full_business') {
+          const filteredSales = sortByDateAscending(salesHistory.filter(s => filterByDate(s.date)), (s) => s.date);
+          await exportFullBusinessCsv({ products, debts: allDebts, salesHistory: filteredSales });
+          showToast(lang === 'bn' ? 'সম্পূর্ণ ব্যবসায়িক হিসাবের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Full business CSV exported');
+        } else if (exportTarget === 'family') {
+          const filtered = personalExpenses.filter(e => e.type === 'family' && filterByDate(e.date));
+          await exportExpensesCsv(filtered, 'Family_Expenses');
+          showToast(lang === 'bn' ? 'পারিবারিক খরচের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Family expenses CSV exported');
+        } else if (exportTarget === 'daily') {
+          const filtered = personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date));
+          await exportExpensesCsv(filtered, 'Daily_Expenses');
+          showToast(lang === 'bn' ? 'দৈনিক খরচের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Daily expenses CSV exported');
+        } else if (exportTarget === 'events') {
+          const filtered = personalExpenses.filter(e => e.eventId && filterByDate(e.date));
+          await exportExpensesCsv(filtered, 'Event_Expenses');
+          showToast(lang === 'bn' ? 'ইভেন্ট খরচের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Event expenses CSV exported');
+        } else if (exportTarget === 'business_sales') {
+          const filtered = salesHistory.filter(s => filterByDate(s.date));
+          await exportBusinessSalesCsv(filtered);
+          showToast(lang === 'bn' ? 'বিক্রয় খাতার সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Sales CSV exported');
         }
       } else {
         // PDF Export via Modern In-App Preview Engine (Freeze-Proof on Android)
@@ -1771,19 +1804,21 @@ export const DataExportImportModal = ({
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: '700', marginBottom: '6px', color: 'var(--text-main)' }}>
                   {lang === 'bn' ? '২. এক্সপোর্ট ফরম্যাট' : '2. Export Format'}
                 </label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
+                    aria-pressed={exportFormat === 'excel'}
                     onClick={() => setExportFormat('excel')}
                     style={{
-                      flex: 1,
+                      flex: '1 1 110px',
                       padding: '10px',
+                      minHeight: '44px',
                       borderRadius: '8px',
                       border: exportFormat === 'excel' ? '2px solid #10b981' : '1px solid var(--border-color)',
                       background: exportFormat === 'excel' ? 'rgba(16, 185, 129, 0.12)' : 'var(--bg-main)',
                       color: exportFormat === 'excel' ? '#059669' : 'var(--text-main)',
                       fontWeight: '700',
-                      fontSize: '0.85rem',
+                      fontSize: '0.84rem',
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
@@ -1797,16 +1832,44 @@ export const DataExportImportModal = ({
 
                   <button
                     type="button"
+                    aria-pressed={exportFormat === 'csv'}
+                    onClick={() => setExportFormat('csv')}
+                    title={lang === 'bn' ? 'অন্য যেকোনো অ্যাপ বা Google Sheets-এ সরাসরি ইমপোর্টযোগ্য' : 'Universal import-ready CSV'}
+                    style={{
+                      flex: '1 1 110px',
+                      padding: '10px',
+                      minHeight: '44px',
+                      borderRadius: '8px',
+                      border: exportFormat === 'csv' ? '2px solid #0ea5e9' : '1px solid var(--border-color)',
+                      background: exportFormat === 'csv' ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-main)',
+                      color: exportFormat === 'csv' ? '#0284c7' : 'var(--text-main)',
+                      fontWeight: '700',
+                      fontSize: '0.84rem',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <Database size={16} />
+                    <span>CSV (.csv)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={exportFormat === 'pdf'}
                     onClick={() => setExportFormat('pdf')}
                     style={{
-                      flex: 1,
+                      flex: '1 1 110px',
                       padding: '10px',
+                      minHeight: '44px',
                       borderRadius: '8px',
                       border: exportFormat === 'pdf' ? '2px solid #ef4444' : '1px solid var(--border-color)',
                       background: exportFormat === 'pdf' ? 'rgba(239, 68, 68, 0.12)' : 'var(--bg-main)',
                       color: exportFormat === 'pdf' ? '#dc2626' : 'var(--text-main)',
                       fontWeight: '700',
-                      fontSize: '0.85rem',
+                      fontSize: '0.84rem',
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
@@ -1818,6 +1881,13 @@ export const DataExportImportModal = ({
                     <span>PDF রিপোর্ট</span>
                   </button>
                 </div>
+                {exportFormat === 'csv' && (
+                  <div style={{ marginTop: '6px', fontSize: '0.73rem', color: '#0284c7', fontWeight: '700' }}>
+                    {lang === 'bn'
+                      ? '💡 সর্বজনীন স্ট্যান্ডার্ড CSV: UTF-8 বাংলা, YYYY-MM-DD তারিখ ও বিশুদ্ধ সংখ্যা—যেকোনো অ্যাপে সরাসরি ইমপোর্ট করা যাবে।'
+                      : '💡 Universal CSV: UTF-8 BOM, ISO dates & plain numeric amounts for importing into any app.'}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1893,7 +1963,9 @@ export const DataExportImportModal = ({
               <span>
                 {exportFormat === 'excel'
                   ? (lang === 'bn' ? 'Microsoft Excel ফাইল ডাউনলোড করুন' : 'Download Excel File')
-                  : (lang === 'bn' ? 'PDF স্টেটমেন্ট ভিউ / প্রিন্ট করুন' : 'Print / Save as PDF')}
+                  : exportFormat === 'csv'
+                    ? (lang === 'bn' ? 'সর্বজনীন CSV ফাইল ডাউনলোড করুন (.csv)' : 'Download Universal CSV (.csv)')
+                    : (lang === 'bn' ? 'PDF স্টেটমেন্ট ভিউ / প্রিন্ট করুন' : 'Print / Save as PDF')}
               </span>
             </button>
           </div>
@@ -3544,6 +3616,48 @@ export const DataExportImportModal = ({
                 >
                   <FileSpreadsheet size={16} />
                   <span>{lang === 'bn' ? 'Excel ডাউনলোড' : 'Download Excel'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const rangeFilter = (dStr) => filterByExportRange(dStr, previewDoc.dateRange || 'all', previewDoc.customStart || '', previewDoc.customEnd || '');
+                    if (previewDoc.exportTarget === 'business_inventory') {
+                      await exportBusinessProductsCsv(products);
+                    } else if (previewDoc.exportTarget === 'debts') {
+                      await exportDebtsCsv(allDebts);
+                    } else if (previewDoc.exportTarget === 'full_business') {
+                      const filteredSales = sortByDateAscending(salesHistory.filter(s => rangeFilter(s.date)), (s) => s.date);
+                      await exportFullBusinessCsv({ products, debts: allDebts, salesHistory: filteredSales });
+                    } else if (previewDoc.exportTarget === 'family') {
+                      const filtered = personalExpenses.filter(e => e.type === 'family' && rangeFilter(e.date));
+                      await exportExpensesCsv(filtered, 'Family_Expenses');
+                    } else if (previewDoc.exportTarget === 'daily') {
+                      const filtered = personalExpenses.filter(e => e.type === 'daily' && rangeFilter(e.date));
+                      await exportExpensesCsv(filtered, 'Daily_Expenses');
+                    } else if (previewDoc.exportTarget === 'business_sales') {
+                      const filteredSales = salesHistory.filter(s => rangeFilter(s.date));
+                      await exportBusinessSalesCsv(filteredSales);
+                    }
+                    showToast(lang === 'bn' ? 'সর্বজনীন CSV ফাইল ডাউনলোড সম্পন্ন!' : 'Downloaded Universal CSV!', 'success');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '10px 14px',
+                    minHeight: '44px',
+                    backgroundColor: '#0284c7',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    fontWeight: '700',
+                    fontSize: '0.84rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Database size={16} />
+                  <span>{lang === 'bn' ? 'CSV ডাউনলোড' : 'Download CSV'}</span>
                 </button>
 
                 <button

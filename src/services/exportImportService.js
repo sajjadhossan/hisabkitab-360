@@ -386,6 +386,231 @@ export const exportBusinessSalesExcel = (sales, lang = 'bn') => {
 };
 
 // ----------------------------------------------------
+// 1B. UNIVERSAL IMPORT-READY CSV EXPORTERS
+// ----------------------------------------------------
+
+export const sanitizeCsvCell = (val) => {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '0';
+  let str = String(val).normalize('NFC').replace(/\r?\n/g, ' ').trim();
+  const isPlainSignedNum = /^-\d+(\.\d+)?$/.test(str);
+  if (!isPlainSignedNum && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+};
+
+export const buildUniversalCsvString = ({ headers = [], rows = [] }) => {
+  const headerLine = headers.map(sanitizeCsvCell).join(',');
+  const dataLines = rows.map((row) =>
+    headers.map((h) => sanitizeCsvCell(row?.[h])).join(',')
+  );
+  return '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
+};
+
+export const exportUniversalCsv = async ({ headers = [], rows = [], fileName = 'HisabKitab360_Export.csv' }) => {
+  const csvContent = buildUniversalCsvString({ headers, rows });
+
+  if (typeof window !== 'undefined' && window.AndroidFileBridge && typeof window.AndroidFileBridge.downloadBase64File === 'function') {
+    try {
+      const bytes = new TextEncoder().encode(csvContent);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      window.AndroidFileBridge.downloadBase64File(btoa(binary), 'text/csv;charset=utf-8;', fileName);
+      return true;
+    } catch (err) {
+      console.warn('[CSV Export] AndroidFileBridge failed, falling back to Blob download:', err);
+    }
+  }
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  return downloadNativeFile(blob, fileName, 'text/csv;charset=utf-8;');
+};
+
+export const exportExpensesCsv = (expenses = [], fileNamePrefix = 'Expenses') => {
+  const sorted = sortByDateAscending(expenses, (e) => e?.date);
+  const headers = ['Serial', 'Date', 'Type', 'Category', 'SubCategory', 'Item', 'Quantity', 'Unit', 'Member', 'Amount', 'PaymentMethod', 'Note'];
+  const rows = sorted.map((item, idx) => ({
+    Serial: idx + 1,
+    Date: tryNormalizeDate(item.date) || item.date || '',
+    Type: item.type === 'income' ? 'Income' : 'Expense',
+    Category: item.folder || item.category || 'General',
+    SubCategory: item.subFolder || '',
+    Item: item.item || item.title || '',
+    Quantity: item.quantity !== undefined && item.quantity !== null && item.quantity !== '' ? Number(item.quantity) || item.quantity : '',
+    Unit: item.unit || '',
+    Member: item.member || item.person || item.spentBy || '',
+    Amount: Number(item.amount) || 0,
+    PaymentMethod: item.paymentMethod || 'cash',
+    Note: item.note || ''
+  }));
+  const today = new Date().toISOString().split('T')[0];
+  return exportUniversalCsv({
+    headers,
+    rows,
+    fileName: `HisabKitab360_${fileNamePrefix}_${today}.csv`
+  });
+};
+
+export const exportBusinessSalesCsv = (salesHistory = []) => {
+  const sorted = sortByDateAscending(salesHistory, (s) => s?.date);
+  const headers = ['Serial', 'Date', 'InvoiceNo', 'Customer', 'PaymentMethod', 'ItemsCount', 'Discount', 'Vat', 'Amount', 'Note'];
+  const rows = sorted.map((s, idx) => ({
+    Serial: idx + 1,
+    Date: tryNormalizeDate(s.date) || (s.date ? String(s.date).split('T')[0] : ''),
+    InvoiceNo: s.invoiceNo || `INV-${s.id || idx + 1}`,
+    Customer: s.customerName || 'Walk-in Customer',
+    PaymentMethod: s.paymentMethod || 'cash',
+    ItemsCount: Array.isArray(s.items) ? s.items.length : (Number(s.itemsCount) || 0),
+    Discount: Number(s.discount) || 0,
+    Vat: Number(s.vat || s.tax) || 0,
+    Amount: Number(s.grandTotal) || 0,
+    Note: s.note || ''
+  }));
+  const today = new Date().toISOString().split('T')[0];
+  return exportUniversalCsv({
+    headers,
+    rows,
+    fileName: `HisabKitab360_Business_Sales_${today}.csv`
+  });
+};
+
+export const exportBusinessProductsCsv = (products = []) => {
+  const headers = ['Serial', 'Barcode', 'Name', 'Category', 'Stock', 'CostPrice', 'SellingPrice', 'StockValue', 'DamagedQty', 'DamageLoss'];
+  const rows = (products || []).map((p, idx) => {
+    const stock = Number(p.stock) || 0;
+    const cost = Number(p.costPrice) || 0;
+    const dmg = Number(p.damagedQuantity || p.damagedStock) || 0;
+    return {
+      Serial: idx + 1,
+      Barcode: p.barcode || p.sku || '',
+      Name: p.name || '',
+      Category: p.category || 'General',
+      Stock: stock,
+      CostPrice: cost,
+      SellingPrice: Number(p.sellingPrice) || 0,
+      StockValue: stock * cost,
+      DamagedQty: dmg,
+      DamageLoss: dmg * cost
+    };
+  });
+  const today = new Date().toISOString().split('T')[0];
+  return exportUniversalCsv({
+    headers,
+    rows,
+    fileName: `HisabKitab360_Inventory_${today}.csv`
+  });
+};
+
+export const exportDebtsCsv = (debts = []) => {
+  const todayStr = new Date().toISOString().split('T')[0];
+  const headers = ['Serial', 'Name', 'Relation', 'Phone', 'TotalLent', 'TotalBorrowed', 'Status', 'NetBalance', 'NextDueDate'];
+  const rows = (debts || []).map((d, idx) => {
+    let lent = 0, repayLend = 0, borrowed = 0, repayBorrow = 0;
+    (d.transactions || []).forEach(t => {
+      const a = Number(t.amount) || 0;
+      if (t.type === 'lend') lent += a;
+      else if (t.type === 'repay_lend') repayLend += a;
+      else if (t.type === 'borrow') borrowed += a;
+      else if (t.type === 'repay_borrow') repayBorrow += a;
+    });
+    const net = (lent - repayLend) - (borrowed - repayBorrow);
+    const upcoming = (d.transactions || []).filter(t => t.dueDate && t.dueDate >= todayStr).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    return {
+      Serial: idx + 1,
+      Name: d.name || '',
+      Relation: d.relation || (d.type === 'supplier' ? 'Supplier' : 'Customer'),
+      Phone: d.phone || '',
+      TotalLent: lent,
+      TotalBorrowed: borrowed,
+      Status: net > 0 ? 'Receivable' : net < 0 ? 'Payable' : 'Settled',
+      NetBalance: Math.abs(net),
+      NextDueDate: upcoming[0]?.dueDate || d.initialDueDate || ''
+    };
+  });
+  return exportUniversalCsv({
+    headers,
+    rows,
+    fileName: `HisabKitab360_Debts_${todayStr}.csv`
+  });
+};
+
+export const exportFullBusinessCsv = ({ products = [], debts = [], salesHistory = [] }) => {
+  const headers = ['Serial', 'RecordType', 'Date', 'Reference', 'NameOrItem', 'CategoryOrRelation', 'Quantity', 'Amount', 'Status', 'Note'];
+  const rows = [];
+  let seq = 0;
+
+  (products || []).forEach((p) => {
+    seq += 1;
+    const stock = Number(p.stock) || 0;
+    const cost = Number(p.costPrice) || 0;
+    rows.push({
+      Serial: seq,
+      RecordType: 'Product',
+      Date: '',
+      Reference: p.barcode || p.sku || '',
+      NameOrItem: p.name || '',
+      CategoryOrRelation: p.category || 'General',
+      Quantity: stock,
+      Amount: stock * cost,
+      Status: stock <= (p.lowStockThreshold || 5) ? 'LowStock' : 'InStock',
+      Note: ''
+    });
+  });
+
+  (debts || []).forEach((d) => {
+    seq += 1;
+    let lent = 0, repayLend = 0, borrowed = 0, repayBorrow = 0;
+    (d.transactions || []).forEach(t => {
+      const a = Number(t.amount) || 0;
+      if (t.type === 'lend') lent += a;
+      else if (t.type === 'repay_lend') repayLend += a;
+      else if (t.type === 'borrow') borrowed += a;
+      else if (t.type === 'repay_borrow') repayBorrow += a;
+    });
+    const net = (lent - repayLend) - (borrowed - repayBorrow);
+    rows.push({
+      Serial: seq,
+      RecordType: 'Debt',
+      Date: d.initialDueDate || '',
+      Reference: d.phone || '',
+      NameOrItem: d.name || '',
+      CategoryOrRelation: d.relation || '',
+      Quantity: 1,
+      Amount: Math.abs(net),
+      Status: net > 0 ? 'Receivable' : net < 0 ? 'Payable' : 'Settled',
+      Note: ''
+    });
+  });
+
+  sortByDateAscending(salesHistory, (s) => s?.date).forEach((s) => {
+    seq += 1;
+    rows.push({
+      Serial: seq,
+      RecordType: 'Sale',
+      Date: tryNormalizeDate(s.date) || (s.date ? String(s.date).split('T')[0] : ''),
+      Reference: s.invoiceNo || `INV-${s.id || ''}`,
+      NameOrItem: s.customerName || 'Walk-in Customer',
+      CategoryOrRelation: s.paymentMethod || 'cash',
+      Quantity: Array.isArray(s.items) ? s.items.length : 1,
+      Amount: Number(s.grandTotal) || 0,
+      Status: 'Completed',
+      Note: s.note || ''
+    });
+  });
+
+  const today = new Date().toISOString().split('T')[0];
+  return exportUniversalCsv({
+    headers,
+    rows,
+    fileName: `HisabKitab360_Full_Business_${today}.csv`
+  });
+};
+
+// ----------------------------------------------------
 // 2. MODERN COLORFUL REPORT HTML GENERATORS
 // ----------------------------------------------------
 

@@ -16,6 +16,7 @@ import {
   buildModernDocumentHtml,
   buildRowsWithMonthlySubtotals,
   escapeHtml,
+  exportExpensesCsv,
   getDateSpan,
   sortByDateAscending,
   tryNormalizeDate
@@ -206,33 +207,10 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
     }
   };
 
-  // Download CSV / Excel
-  const handleDownloadCsv = () => {
-    let csvContent = '\uFEFF'; // UTF-8 BOM for Bengali support in Excel
-    csvContent += 'ক্রমিক,তারিখ,মাস,পণ্যের নাম / বিবরণ,ফোল্ডার / ক্যাটাগরি,সদস্য,পরিমাণ,টাকার পরিমাণ (৳),নোট\n';
-
-    filteredItems.forEach((it, idx) => {
-      const serial = idx + 1;
-      const date = it.date || '';
-      const month = date.slice(0, 7);
-      const title = `"${(it.item || it.title || '').replace(/"/g, '""')}"`;
-      const folder = `"${(it.folder || '').replace(/"/g, '""')}"`;
-      const person = `"${(it.person || it.member || '').replace(/"/g, '""')}"`;
-      const qty = it.quantity ? `${it.quantity} ${it.unit || ''}` : '';
-      const amount = Number(it.amount || 0);
-      const note = `"${(it.note || '').replace(/"/g, '""')}"`;
-      csvContent += `${serial},${date},${month},${title},${folder},${person},${qty},${amount},${note}\n`;
-    });
-
-    csvContent += `,,,সর্বমোট,,,,${totalAmount},\n`;
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `HisabKitab360_Expenses_${selectedMonth}_${Date.now()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  // Download Universal Import-Ready CSV (UTF-8 BOM, RFC-4180, no summary row, works on Android & PC)
+  const handleDownloadCsv = async () => {
+    const labelPrefix = selectedMonth === 'all' ? 'All_Expenses' : selectedMonth === 'custom' ? 'Custom_Expenses' : `Expenses_${selectedMonth}`;
+    await exportExpensesCsv(filteredItems, labelPrefix);
   };
 
   // Print / Save as Clean A4 PDF with 1, 2, 3 serials & chronological order
@@ -717,14 +695,16 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               <span>{copied ? (lang === 'bn' ? '✓ টেক্সট কপি হয়েছে!' : 'Copied!') : (lang === 'bn' ? 'ক্লিন টেক্সট রিপোর্ট কপি' : 'Copy Text Report')}</span>
             </button>
 
-            {/* Download CSV / Excel */}
+            {/* Download Universal CSV */}
             <button
+              type="button"
               onClick={handleDownloadCsv}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
                 padding: '9px 16px',
+                minHeight: '44px',
                 borderRadius: '10px',
                 backgroundColor: 'rgba(16, 185, 129, 0.15)',
                 border: '1px solid rgba(16, 185, 129, 0.35)',
@@ -735,7 +715,7 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
               }}
             >
               <Download size={16} />
-              <span>{lang === 'bn' ? 'এক্সেল / CSV ডাউনলোড' : 'Download Excel/CSV'}</span>
+              <span>{lang === 'bn' ? 'সর্বজনীন CSV ডাউনলোড' : 'Download Universal CSV'}</span>
             </button>
 
             {/* Print View */}
