@@ -221,6 +221,28 @@ export const PersonalDashboard = () => {
   }, [activePersonalExpenses]);
   const totalExpense = totalAllTimeExpense;
 
+  const lifetimeExpenseMeta = useMemo(() => {
+    let dailySum = 0;
+    let familySum = 0;
+    const validDates = [];
+    activePersonalExpenses.forEach((e) => {
+      const amt = Number(e.amount) || 0;
+      if (e.type === 'family') familySum += amt;
+      else dailySum += amt;
+      if (e.date && /^\d{4}-\d{2}-\d{2}/.test(String(e.date))) {
+        validDates.push(String(e.date).slice(0, 10));
+      }
+    });
+    validDates.sort();
+    return {
+      dailySum,
+      familySum,
+      count: activePersonalExpenses.length,
+      minDate: validDates[0] || '',
+      maxDate: validDates[validDates.length - 1] || ''
+    };
+  }, [activePersonalExpenses]);
+
   const thisMonthNetBalance = thisMonthIncome - thisMonthTotalExpense;
   const totalAllTimeNetBalance = totalAllTimeIncome - totalAllTimeExpense;
 
@@ -1009,6 +1031,110 @@ export const PersonalDashboard = () => {
             <div style={{ fontSize: '0.95rem', fontWeight: '800', color: budgetVelocityData.budgetUtilizationPct > 100 ? '#f87171' : '#fbbf24', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
               {budgetVelocityData.budgetUtilizationPct}%
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 💎 Lifetime Total Expense Hero Highlight Card */}
+      <div
+        className="glass-card glow-card"
+        style={{
+          padding: '18px 20px',
+          borderRadius: '18px',
+          marginBottom: '1.1rem',
+          background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.14), rgba(139, 92, 246, 0.12))',
+          border: '1.5px solid rgba(239, 68, 68, 0.4)',
+          boxShadow: '0 8px 24px rgba(239, 68, 68, 0.12)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '14px'
+        }}
+      >
+        <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                background: 'rgba(239, 68, 68, 0.18)',
+                color: '#f87171',
+                fontSize: '0.74rem',
+                fontWeight: '800',
+                border: '1px solid rgba(239, 68, 68, 0.35)'
+              }}
+            >
+              💎 {lang === 'bn' ? 'লাইফটাইম মোট খরচ (সর্বমোট অল-টাইম)' : 'Lifetime Total Expense (All-Time)'}
+            </span>
+            <span
+              style={{
+                fontSize: '0.74rem',
+                fontWeight: '800',
+                color: '#38bdf8',
+                background: 'rgba(14, 165, 233, 0.14)',
+                padding: '3px 9px',
+                borderRadius: '9999px',
+                border: '1px solid rgba(14, 165, 233, 0.3)'
+              }}
+            >
+              {lifetimeExpenseMeta.count} {lang === 'bn' ? 'টি ট্রানজেকশন' : 'Transactions'}
+            </span>
+          </div>
+
+          <div
+            style={{
+              fontSize: 'clamp(1.85rem, 4.8vw, 2.65rem)',
+              fontWeight: '900',
+              color: '#f87171',
+              fontFamily: 'var(--font-mono)',
+              lineHeight: 1.15,
+              letterSpacing: '-0.5px',
+              wordBreak: 'break-word'
+            }}
+          >
+            ৳{totalAllTimeExpense.toLocaleString('en-IN')}
+          </div>
+
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            {lifetimeExpenseMeta.minDate && (
+              <span>
+                📅 {lang === 'bn' ? 'সময়কাল:' : 'Span:'} <strong style={{ color: 'var(--text-main)' }}>{lifetimeExpenseMeta.minDate}</strong> {lang === 'bn' ? 'থেকে' : 'to'} <strong style={{ color: 'var(--text-main)' }}>{lifetimeExpenseMeta.maxDate}</strong>
+              </span>
+            )}
+            <span>
+              • {lang === 'bn' ? 'দৈনিক:' : 'Daily:'} <strong style={{ color: '#0ea5e9' }}>৳{lifetimeExpenseMeta.dailySum.toLocaleString('en-IN')}</strong>
+            </span>
+            <span>
+              • {lang === 'bn' ? 'পারিবারিক:' : 'Family:'} <strong style={{ color: '#f59e0b' }}>৳{lifetimeExpenseMeta.familySum.toLocaleString('en-IN')}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            background: 'rgba(15, 23, 42, 0.35)',
+            border: '1px solid var(--border-color)',
+            borderRadius: '12px',
+            padding: '10px 14px',
+            minWidth: '185px',
+            flex: '0 1 auto'
+          }}
+        >
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '700' }}>
+            {lang === 'bn' ? 'লাইফটাইম মোট আয়' : 'Lifetime Total Income'}
+          </div>
+          <div style={{ fontSize: '1.18rem', fontWeight: '900', color: '#10b981', fontFamily: 'var(--font-mono)' }}>
+            ৳{totalAllTimeIncome.toLocaleString('en-IN')}
+          </div>
+          <div style={{ fontSize: '0.72rem', fontWeight: '800', color: totalAllTimeNetBalance >= 0 ? '#34d399' : '#f87171' }}>
+            {lang === 'bn' ? 'সর্বমোট নিট ব্যালেন্স:' : 'All-Time Net:'} ৳{totalAllTimeNetBalance.toLocaleString('en-IN')}
           </div>
         </div>
       </div>

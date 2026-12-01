@@ -15,6 +15,8 @@ import {
   Share2
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { buildModernDocumentHtml, getDateSpan, tryNormalizeDate } from '../../services/exportImportService';
+import { printHtmlContent } from '../../services/printService';
 
 export default function SmartExpenseExportModal({ isOpen, onClose }) {
   const {
@@ -25,10 +27,10 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [selectedMonth, setSelectedMonth] = useState('all');
   const [groupBy, setGroupBy] = useState('month'); // 'month' | 'product' | 'price'
-  const [sortDirection, setSortDirection] = useState('desc'); // 'desc' | 'asc'
+  const [sortDirection, setSortDirection] = useState('asc'); // 'asc' | 'desc' (default oldest -> newest)
   const [copied, setCopied] = useState(false);
 
-  // Extract unique available months
+  // Extract unique available months (oldest -> newest)
   const availableMonths = useMemo(() => {
     const monthsSet = new Set();
     personalExpenses.forEach(exp => {
@@ -36,7 +38,7 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
         monthsSet.add(exp.date.slice(0, 7));
       }
     });
-    return Array.from(monthsSet).sort().reverse();
+    return Array.from(monthsSet).sort();
   }, [personalExpenses]);
 
   // Filter and sort items based on keyword and selected month
@@ -210,9 +212,41 @@ export default function SmartExpenseExportModal({ isOpen, onClose }) {
     URL.revokeObjectURL(url);
   };
 
-  // Print Report
+  // Print / Save as Clean A4 PDF with 1, 2, 3 serials & chronological order
   const handlePrint = () => {
-    window.print();
+    const span = getDateSpan(filteredItems, (it) => it.date);
+    const cols = [
+      { header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: 'sl', align: 'center' },
+      { header: lang === 'bn' ? 'তারিখ' : 'Date', key: 'date' },
+      { header: lang === 'bn' ? 'বিবরণ / আইটেম' : 'Item', key: 'item' },
+      { header: lang === 'bn' ? 'ফোল্ডার / খাত' : 'Category', key: 'folder' },
+      { header: lang === 'bn' ? 'ব্যক্তি' : 'Member', key: 'person' },
+      { header: lang === 'bn' ? 'টাকার পরিমাণ (৳)' : 'Amount', key: 'amount', align: 'right' }
+    ];
+    const rows = filteredItems.map((it, idx) => ({
+      sl: `<strong>${idx + 1}</strong>`,
+      date: tryNormalizeDate(it.date) || it.date || '—',
+      item: `<strong>${it.item || it.title || 'খরচ'}</strong>`,
+      folder: it.folder || it.category || 'সাধারণ',
+      person: it.person || it.member || '—',
+      amount: `<strong>৳${Number(it.amount || 0).toLocaleString('en-IN')}</strong>`
+    }));
+    const title = lang === 'bn' ? 'পারিবারিক ও দৈনিক খরচের PDF রিপোর্ট' : 'Personal & Family Expense PDF Report';
+    const html = buildModernDocumentHtml({
+      title,
+      subtitle: lang === 'bn'
+        ? `ফিল্টার: ${selectedMonth === 'all' ? 'সকল মাস' : getMonthNameBengali(selectedMonth)} • ১ থেকে ${filteredItems.length} পর্যন্ত মোট ${filteredItems.length}টি ট্রানজেকশন`
+        : `Filter: ${selectedMonth} (${filteredItems.length} transactions)`,
+      periodLabel: span.label,
+      totalCount: filteredItems.length,
+      tables: [{ sectionTitle: lang === 'bn' ? `📋 ট্রানজেকশনের তালিকা (মোট ${filteredItems.length}টি)` : `Transactions (${filteredItems.length})`, columns: cols, rows }],
+      summaryRows: [
+        { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${filteredItems.length} টি` },
+        { label: lang === 'bn' ? 'সর্বমোট খরচ:' : 'Total Expense:', value: `৳${totalAmount.toLocaleString('en-IN')}` }
+      ],
+      lang
+    });
+    printHtmlContent(html, { title, paperType: 'a4' });
   };
 
   if (!isOpen) return null;

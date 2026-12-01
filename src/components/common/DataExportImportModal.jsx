@@ -46,6 +46,9 @@ import {
   generateFullBusinessReportHtml,
   generateFamilyExpenseReportHtml,
   buildModernDocumentHtml,
+  sortByDateAscending,
+  getDateSpan,
+  tryNormalizeDate,
   parseExcelFile,
   parsePdfFile,
   normalizeDate,
@@ -263,7 +266,7 @@ export const DataExportImportModal = ({
       if (r.date && r.date < map[mKey].dateMin) map[mKey].dateMin = r.date;
       if (r.date && r.date > map[mKey].dateMax) map[mKey].dateMax = r.date;
     });
-    return Object.values(map).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+    return Object.values(map).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
   }, [candidateRows]);
 
   const handleSelectMonth = (monthKey) => {
@@ -492,54 +495,84 @@ export const DataExportImportModal = ({
           generatedHtml = generateFullBusinessReportHtml({ products, debts: allDebts, salesHistory, lang });
         } else if (exportTarget === 'family') {
           title = lang === 'bn' ? 'পারিবারিক খরচের বিস্তারিত লাইন-বাই-লাইন হিসাব' : 'Detailed Family Household Expense Report';
-          const filtered = personalExpenses.filter(e => e.type === 'family' && filterByDate(e.date));
-          generatedHtml = generateFamilyExpenseReportHtml({ expenses: filtered, lang });
+          const filtered = sortByDateAscending(
+            personalExpenses.filter(e => e.type === 'family' && filterByDate(e.date)),
+            (e) => e.date
+          );
+          const span = getDateSpan(filtered, (e) => e.date);
+          generatedHtml = generateFamilyExpenseReportHtml({ expenses: filtered, periodLabel: span.label, lang });
         } else if (exportTarget === 'daily') {
           title = lang === 'bn' ? 'দৈনন্দিন খরচের বিবরণী' : 'Daily Expense Statement';
-          const filtered = personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date));
+          const filtered = sortByDateAscending(
+            personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date)),
+            (e) => e.date
+          );
+          const span = getDateSpan(filtered, (e) => e.date);
           const total = filtered.reduce((s, e) => s + (Number(e.amount) || 0), 0);
           const cols = [
-            { header: 'তারিখ', key: 'date' },
-            { header: 'ক্যাটাগরি', key: 'cat' },
-            { header: 'আইটেম', key: 'item' },
-            { header: 'টাকা (৳)', key: 'amount', align: 'right' }
+            { header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: 'sl', align: 'center' },
+            { header: lang === 'bn' ? 'তারিখ' : 'Date', key: 'date' },
+            { header: lang === 'bn' ? 'ক্যাটাগরি' : 'Category', key: 'cat' },
+            { header: lang === 'bn' ? 'আইটেম' : 'Item', key: 'item' },
+            { header: lang === 'bn' ? 'টাকা (৳)' : 'Amount (৳)', key: 'amount', align: 'right' }
           ];
-          const rows = filtered.map(item => ({
-            date: item.date,
+          const rows = filtered.map((item, idx) => ({
+            sl: `<strong>${idx + 1}</strong>`,
+            date: tryNormalizeDate(item.date) || item.date || '—',
             cat: item.category || 'সাধারণ',
-            item: item.item || item.title,
+            item: item.item || item.title || 'দৈনিক খরচ',
             amount: `৳${(Number(item.amount) || 0).toLocaleString('en-IN')}`
           }));
           generatedHtml = buildModernDocumentHtml({
             title,
-            subtitle,
-            tables: [{ columns: cols, rows }],
-            summaryRows: [{ label: 'মোট দৈনিক খরচ:', value: `৳${total.toLocaleString('en-IN')}` }],
+            subtitle: lang === 'bn'
+              ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি ট্রানজেকশন)`
+              : `Sorted oldest to newest (${filtered.length} transactions)`,
+            periodLabel: span.label,
+            totalCount: filtered.length,
+            tables: [{ sectionTitle: lang === 'bn' ? `🛒 দৈনন্দিন খরচের তালিকা (মোট ${filtered.length}টি)` : `Daily Expenses (${filtered.length})`, columns: cols, rows }],
+            summaryRows: [
+              { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${filtered.length} টি` },
+              { label: lang === 'bn' ? 'মোট দৈনিক খরচ:' : 'Total Daily Expense:', value: `৳${total.toLocaleString('en-IN')}` }
+            ],
             lang
           });
         } else if (exportTarget === 'business_sales') {
           title = lang === 'bn' ? 'বিক্রয় খাতা রিপোর্ট' : 'Sales History Report';
-          const filtered = salesHistory.filter(s => filterByDate(s.date));
+          const filtered = sortByDateAscending(
+            salesHistory.filter(s => filterByDate(s.date)),
+            (s) => s.date
+          );
+          const span = getDateSpan(filtered, (s) => s.date);
           const total = filtered.reduce((s, e) => s + (Number(e.grandTotal) || 0), 0);
           const cols = [
-            { header: 'ইনভয়েস নং', key: 'inv' },
-            { header: 'তারিখ', key: 'date' },
-            { header: 'কাস্টমার', key: 'cust' },
-            { header: 'পেমেন্ট মেথড', key: 'method' },
-            { header: 'মোট মূল্য (৳)', key: 'total', align: 'right' }
+            { header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: 'sl', align: 'center' },
+            { header: lang === 'bn' ? 'ইনভয়েস নং' : 'Invoice No', key: 'inv' },
+            { header: lang === 'bn' ? 'তারিখ' : 'Date', key: 'date' },
+            { header: lang === 'bn' ? 'কাস্টমার' : 'Customer', key: 'cust' },
+            { header: lang === 'bn' ? 'পেমেন্ট মেথড' : 'Payment Method', key: 'method' },
+            { header: lang === 'bn' ? 'মোট মূল্য (৳)' : 'Total (৳)', key: 'total', align: 'right' }
           ];
-          const rows = filtered.map(s => ({
+          const rows = filtered.map((s, idx) => ({
+            sl: `<strong>${idx + 1}</strong>`,
             inv: s.invoiceNo || `INV-${s.id}`,
-            date: (s.date || '').split('T')[0],
+            date: tryNormalizeDate(s.date) || (s.date || '').split('T')[0] || '—',
             cust: s.customerName || 'খুচরা ক্রেতা',
             method: s.paymentMethod || 'cash',
             total: `৳${(Number(s.grandTotal) || 0).toLocaleString('en-IN')}`
           }));
           generatedHtml = buildModernDocumentHtml({
             title,
-            subtitle,
-            tables: [{ columns: cols, rows }],
-            summaryRows: [{ label: 'মোট বিক্রয়:', value: `৳${total.toLocaleString('en-IN')}` }],
+            subtitle: lang === 'bn'
+              ? `পুরনো থেকে নতুন তারিখ ক্রমে সাজানো (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি বিক্রয়)`
+              : `Sorted oldest to newest (${filtered.length} sales)`,
+            periodLabel: span.label,
+            totalCount: filtered.length,
+            tables: [{ sectionTitle: lang === 'bn' ? `📈 বিক্রয় লেনদেন তালিকা (মোট ${filtered.length}টি)` : `Sales Transactions (${filtered.length})`, columns: cols, rows }],
+            summaryRows: [
+              { label: lang === 'bn' ? 'মোট বিক্রয় লেনদেন:' : 'Total Sales Count:', value: `${filtered.length} টি` },
+              { label: lang === 'bn' ? 'মোট বিক্রয়:' : 'Total Sales:', value: `৳${total.toLocaleString('en-IN')}` }
+            ],
             lang
           });
         } else {
@@ -553,7 +586,8 @@ export const DataExportImportModal = ({
           title,
           subtitle,
           html: generatedHtml,
-          exportTarget
+          exportTarget,
+          dateRange: exportDateRange
         });
       }
     } catch (err) {
@@ -586,29 +620,36 @@ export const DataExportImportModal = ({
     try {
       const recoveredModule = await import('../../data/hisabghorRecoveredTransactions.json');
       const recs = recoveredModule.default || recoveredModule;
-      const rows = recs.map((rec, i) => {
-        const finalDate = normalizeDate(rec.date);
-        const finalAmount = parseAmountSafely(rec.amount);
-        const finalFolder = rec.category || guessFolderFromText(rec.item, importDestination);
-        return {
-          id: `cand-rec-${i}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-          serial: i + 1,
-          selected: true,
-          date: finalDate,
-          month: finalDate.slice(0, 7),
-          item: rec.item || 'অজ্ঞাত খরচ',
-          amount: finalAmount,
-          quantity: rec.quantity || null,
-          unit: rec.unit || '',
-          folder: finalFolder,
-          subFolder: '',
-          person: rec.member || '',
-          member: rec.member || '',
-          type: rec.type || 'expense',
-          note: 'হিসাবঘর স্টেটমেন্ট থেকে উদ্ধারকৃত'
-        };
-      });
+      const rows = sortByDateAscending(
+        recs.map((rec, i) => {
+          const finalDate = normalizeDate(rec.date);
+          const finalAmount = parseAmountSafely(rec.amount);
+          const finalFolder = rec.category || guessFolderFromText(rec.item, importDestination);
+          return {
+            id: `cand-rec-${i}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+            serial: i + 1,
+            selected: true,
+            date: finalDate,
+            month: finalDate.slice(0, 7),
+            item: rec.item || 'অজ্ঞাত খরচ',
+            amount: finalAmount,
+            quantity: rec.quantity || null,
+            unit: rec.unit || '',
+            folder: finalFolder,
+            subFolder: '',
+            person: rec.member || '',
+            member: rec.member || '',
+            type: rec.type || 'expense',
+            note: 'হিসাবঘর স্টেটমেন্ট থেকে উদ্ধারকৃত'
+          };
+        }),
+        (r) => r.date
+      ).map((r, idx) => ({ ...r, serial: idx + 1 }));
       setCandidateRows(rows);
+      const dates = rows.map(r => r.date).filter(Boolean).sort();
+      if (dates.length > 0) {
+        setDateRangeSummary({ min: dates[0], max: dates[dates.length - 1] });
+      }
       setSelectedMonthFilter('all');
       setShowImagePdfAlert(false);
       const totalSum = rows.reduce((s, r) => s + r.amount, 0);
@@ -656,29 +697,32 @@ export const DataExportImportModal = ({
         });
         setPdfData(parsed);
 
-        // Convert parsed records into candidate rows with accurate date and amount
-        const rows = parsed.parsedRecords.map((rec, i) => {
-          const finalDate = normalizeDate(rec.date);
-          const finalAmount = parseAmountSafely(rec.amount);
-          const finalFolder = rec.folder || guessFolderFromText(rec.item, importDestination);
-          return {
-            id: `cand-pdf-${i}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-            serial: rec.serial || (i + 1),
-            selected: true,
-            date: finalDate,
-            month: rec.month || finalDate.slice(0, 7),
-            item: rec.item || 'অজ্ঞাত খরচ',
-            amount: finalAmount,
-            quantity: rec.quantity || null,
-            unit: rec.unit || '',
-            folder: finalFolder,
-            subFolder: rec.subFolder || '',
-            person: rec.person || rec.member || '',
-            member: rec.member || rec.person || '',
-            type: rec.type || 'expense',
-            note: rec.note || 'PDF থেকে ইমপোর্টকৃত'
-          };
-        });
+        // Convert parsed records into candidate rows sorted oldest -> newest with 1, 2, 3 serials
+        const rows = sortByDateAscending(
+          parsed.parsedRecords.map((rec, i) => {
+            const finalDate = normalizeDate(rec.date);
+            const finalAmount = parseAmountSafely(rec.amount);
+            const finalFolder = rec.folder || guessFolderFromText(rec.item, importDestination);
+            return {
+              id: `cand-pdf-${i}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+              serial: i + 1,
+              selected: true,
+              date: finalDate,
+              month: rec.month || finalDate.slice(0, 7),
+              item: rec.item || 'অজ্ঞাত খরচ',
+              amount: finalAmount,
+              quantity: rec.quantity || null,
+              unit: rec.unit || '',
+              folder: finalFolder,
+              subFolder: rec.subFolder || '',
+              person: rec.person || rec.member || '',
+              member: rec.member || rec.person || '',
+              type: rec.type || 'expense',
+              note: rec.note || 'PDF থেকে ইমপোর্টকৃত'
+            };
+          }),
+          (r) => r.date
+        ).map((r, idx) => ({ ...r, serial: idx + 1 }));
 
         setCandidateRows(rows);
 
@@ -751,9 +795,14 @@ export const DataExportImportModal = ({
       }
     });
 
-    setCandidateRows(candidates);
-    if (candidates.length > 0) {
-      const dates = candidates.map(r => r.date).filter(Boolean).sort();
+    const sortedCandidates = sortByDateAscending(candidates, (r) => r.date).map((r, idx) => ({
+      ...r,
+      serial: idx + 1
+    }));
+
+    setCandidateRows(sortedCandidates);
+    if (sortedCandidates.length > 0) {
+      const dates = sortedCandidates.map(r => r.date).filter(Boolean).sort();
       if (dates.length > 0) {
         setDateRangeSummary({ min: dates[0], max: dates[dates.length - 1] });
       }
@@ -766,6 +815,11 @@ export const DataExportImportModal = ({
       if (r.id !== id) return r;
       if (field === 'amount') {
         return { ...r, amount: parseAmountSafely(value) };
+      }
+      if (field === 'date') {
+        const parsed = tryNormalizeDate(value);
+        const nextMonth = parsed ? parsed.slice(0, 7) : (/^\d{4}-\d{2}/.test(value) ? value.slice(0, 7) : r.month);
+        return { ...r, date: value, month: nextMonth };
       }
       return { ...r, [field]: value };
     }));
@@ -2529,7 +2583,9 @@ export const DataExportImportModal = ({
                   <div style={{ padding: '8px 12px', background: 'var(--bg-main)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span style={{ fontSize: '0.78rem', fontWeight: '800', color: 'var(--text-main)' }}>
-                        {lang === 'bn' ? '📝 লেনদেনের তালিকা (প্রয়োজনে তারিখ, নাম, ক্যাটাগরি ও টাকা সংশোধন করুন):' : 'Detailed Records (Editable):'}
+                        {lang === 'bn'
+                          ? `📝 লেনদেনের তালিকা — পুরনো থেকে নতুন (মোট ${selectedMonthFilter === 'all' ? candidateRows.length : candidateRows.filter(r => r.month === selectedMonthFilter || (r.date && r.date.startsWith(selectedMonthFilter))).length}টি):`
+                          : 'Detailed Records (Oldest to Newest):'}
                       </span>
                       {selectedMonthFilter !== 'all' && (
                         <span style={{ fontSize: '0.7rem', fontWeight: '800', color: '#0284c7', background: 'rgba(2, 132, 199, 0.12)', padding: '2px 8px', borderRadius: '6px' }}>
@@ -2632,7 +2688,7 @@ export const DataExportImportModal = ({
 
                             {/* Serial Number */}
                             <td style={{ padding: '6px 4px', textAlign: 'center', fontWeight: '800', color: 'var(--text-muted)', fontSize: '0.75rem', fontFamily: 'var(--font-mono)' }}>
-                              #{r.serial || (idx + 1)}
+                              {idx + 1}
                             </td>
 
                             {/* Editable Date + Month Badge */}
@@ -3352,13 +3408,14 @@ export const DataExportImportModal = ({
                     } else if (previewDoc.exportTarget === 'full_business') {
                       exportFullBusinessExcel({ products, debts: allDebts, salesHistory, lang });
                     } else if (previewDoc.exportTarget === 'family') {
-                      const filtered = personalExpenses.filter(e => e.type === 'family');
+                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'family'), (e) => e.date);
                       exportFamilyExpensesExcel(filtered, lang);
                     } else if (previewDoc.exportTarget === 'daily') {
-                      const filtered = personalExpenses.filter(e => e.type === 'daily');
+                      const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily'), (e) => e.date);
                       exportDailyExpensesExcel(filtered, lang);
                     } else if (previewDoc.exportTarget === 'business_sales') {
-                      exportBusinessSalesExcel(salesHistory, lang);
+                      const sortedSales = sortByDateAscending(salesHistory, (s) => s.date);
+                      exportBusinessSalesExcel(sortedSales, lang);
                     }
                     showToast(lang === 'bn' ? 'Excel ব্যাকআপ ফাইল ডাউনলোড সম্পন্ন!' : 'Downloaded Excel backup!', 'success');
                   }}
