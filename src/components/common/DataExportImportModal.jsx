@@ -500,6 +500,10 @@ export const DataExportImportModal = ({
           const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date)), (e) => e.date);
           exportDailyExpensesExcel(filtered, lang);
           showToast(lang === 'bn' ? 'দৈনিক খরচের এক্সেল ফাইল ডাউনলোড সম্পন্ন!' : 'Daily expenses exported');
+        } else if (exportTarget === 'all_personal') {
+          const filtered = sortByDateAscending(personalExpenses.filter(e => filterByDate(e.date)), (e) => e.date);
+          exportFamilyExpensesExcel(filtered, lang);
+          showToast(lang === 'bn' ? 'দৈনিক ও পারিবারিক সব খরচের এক্সেল ডাউনলোড সম্পন্ন!' : 'All personal expenses exported');
         } else if (exportTarget === 'events') {
           const filtered = sortByDateAscending(personalExpenses.filter(e => e.eventId && filterByDate(e.date)), (e) => e.date);
           exportFamilyExpensesExcel(filtered, lang);
@@ -528,6 +532,10 @@ export const DataExportImportModal = ({
           const filtered = personalExpenses.filter(e => e.type === 'daily' && filterByDate(e.date));
           await exportExpensesCsv(filtered, 'Daily_Expenses');
           showToast(lang === 'bn' ? 'দৈনিক খরচের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'Daily expenses CSV exported');
+        } else if (exportTarget === 'all_personal') {
+          const filtered = personalExpenses.filter(e => filterByDate(e.date));
+          await exportExpensesCsv(filtered, 'All_Personal_Expenses');
+          showToast(lang === 'bn' ? 'দৈনিক ও পারিবারিক সব খরচের সর্বজনীন CSV ডাউনলোড সম্পন্ন!' : 'All personal expenses CSV exported');
         } else if (exportTarget === 'events') {
           const filtered = personalExpenses.filter(e => e.eventId && filterByDate(e.date));
           await exportExpensesCsv(filtered, 'Event_Expenses');
@@ -611,6 +619,57 @@ export const DataExportImportModal = ({
             summaryRows: [
               { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${filtered.length} টি` },
               { label: lang === 'bn' ? 'মোট দৈনিক খরচ:' : 'Total Daily Expense:', value: `৳${total.toLocaleString('en-IN')}` }
+            ],
+            lang
+          });
+        } else if (exportTarget === 'all_personal') {
+          title = lang === 'bn' ? 'সকল ব্যক্তিগত খরচ (দৈনিক + পারিবারিক সম্মিলিত)' : 'All Personal Expenses (Daily + Family)';
+          const filtered = sortByDateAscending(
+            personalExpenses.filter(e => filterByDate(e.date)),
+            (e) => e.date
+          );
+          const span = getDateSpan(filtered, (e) => e.date, lang);
+          const total = filtered.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+          const cols = [
+            { header: lang === 'bn' ? 'ক্রমিক' : 'SL', key: 'sl', align: 'center' },
+            { header: lang === 'bn' ? 'তারিখ' : 'Date', key: 'date' },
+            { header: lang === 'bn' ? 'ধরন' : 'Type', key: 'expType', align: 'center' },
+            { header: lang === 'bn' ? 'খাত / ক্যাটাগরি' : 'Category', key: 'cat' },
+            { header: lang === 'bn' ? 'আইটেম / বিবরণ' : 'Item', key: 'item' },
+            { header: lang === 'bn' ? 'টাকা (৳)' : 'Amount (৳)', key: 'amount', align: 'right' }
+          ];
+          const rows = buildRowsWithMonthlySubtotals({
+            items: filtered,
+            getDate: (item) => item.date,
+            getAmount: (item) => Number(item.amount) || 0,
+            dateKey: 'date',
+            labelKey: 'item',
+            amountKey: 'amount',
+            lang,
+            mapRow: (item, idx) => ({
+              sl: `<strong>${idx + 1}</strong>`,
+              date: escapeHtml(tryNormalizeDate(item.date) || item.date || '—'),
+              expType: item.type === 'family'
+                ? `<span class="badge badge-amber">${lang === 'bn' ? 'পারিবারিক' : 'Family'}</span>`
+                : `<span class="badge badge-blue">${lang === 'bn' ? 'দৈনিক' : 'Daily'}</span>`,
+              cat: escapeHtml(item.folder || item.category || 'সাধারণ'),
+              item: `<strong>${escapeHtml(item.item || item.title || 'খরচ')}</strong>`,
+              amount: `৳${(Number(item.amount) || 0).toLocaleString('en-IN')}`
+            })
+          });
+          generatedHtml = buildModernDocumentHtml({
+            title,
+            subtitle: filtered.length === 0
+              ? (lang === 'bn' ? 'এই সময়কালে কোনো ব্যক্তিগত খরচ পাওয়া যায়নি' : 'No personal expenses found')
+              : (lang === 'bn'
+                ? `দৈনিক ও পারিবারিক সম্মিলিত — পুরনো থেকে নতুন তারিখ ক্রমে (১ থেকে ${filtered.length} পর্যন্ত মোট ${filtered.length}টি)`
+                : `Combined daily & family sorted oldest to newest (${filtered.length} transactions)`),
+            periodLabel: span.label,
+            totalCount: filtered.length,
+            tables: [{ sectionTitle: lang === 'bn' ? `✨ সকল ব্যক্তিগত খরচের তালিকা (মোট ${filtered.length}টি)` : `All Personal Expenses (${filtered.length})`, columns: cols, rows }],
+            summaryRows: [
+              { label: lang === 'bn' ? 'সর্বমোট ট্রানজেকশন:' : 'Total Transactions:', value: `${filtered.length} টি` },
+              { label: lang === 'bn' ? 'সর্বমোট ব্যক্তিগত খরচ:' : 'Total Personal Expense:', value: `৳${total.toLocaleString('en-IN')}` }
             ],
             lang
           });
@@ -1755,6 +1814,7 @@ export const DataExportImportModal = ({
                   { id: 'full_business', label: lang === 'bn' ? '💎 সম্পূর্ণ ব্যাকআপ (All-in-One)' : 'Full Business Backup', sub: lang === 'bn' ? 'স্টক, ড্যামেজ, দেনা-পাওনা ও সার্বিক স্থিতি' : 'Consolidated business financial summary', icon: Database, color: '#3b82f6' },
                   { id: 'family', label: lang === 'bn' ? '🏠 পারিবারিক খরচ (আইটেম বাই আইটেম)' : 'Family Expenses', sub: lang === 'bn' ? 'তেল, চাল, ডালসহ সদস্যভিত্তিক বিস্তারিত ব্যয়' : 'Itemized household expenses', icon: Home, color: '#f97316' },
                   { id: 'daily', label: lang === 'bn' ? '🛒 দৈনন্দিন খরচ' : 'Daily Expenses', sub: lang === 'bn' ? 'দৈনিক পকেট ও সাধারণ খরচ' : 'General daily expenses', icon: ShoppingCart, color: '#10b981' },
+                  { id: 'all_personal', label: lang === 'bn' ? '✨ সকল ব্যক্তিগত খরচ (দৈনিক + পারিবারিক)' : 'All Personal (Daily + Family)', sub: lang === 'bn' ? 'দৈনিক ও পারিবারিক সব খরচের সম্মিলিত হিসাব' : 'Combined daily & household expenses', icon: Sparkles, color: '#8b5cf6' },
                   { id: 'business_sales', label: lang === 'bn' ? '📈 বিক্রয় খাতা (Sales)' : 'Sales History', sub: lang === 'bn' ? 'ইনভয়েস ও মোট বিক্রির হিসাব' : 'Invoice history', icon: TrendingDown, color: '#06b6d4' }
                 ].map((item) => {
                   const isSelected = exportTarget === item.id;
@@ -3593,6 +3653,9 @@ export const DataExportImportModal = ({
                     } else if (previewDoc.exportTarget === 'daily') {
                       const filtered = sortByDateAscending(personalExpenses.filter(e => e.type === 'daily' && rangeFilter(e.date)), (e) => e.date);
                       exportDailyExpensesExcel(filtered, lang);
+                    } else if (previewDoc.exportTarget === 'all_personal') {
+                      const filtered = sortByDateAscending(personalExpenses.filter(e => rangeFilter(e.date)), (e) => e.date);
+                      exportFamilyExpensesExcel(filtered, lang);
                     } else if (previewDoc.exportTarget === 'business_sales') {
                       const sortedSales = sortByDateAscending(salesHistory.filter(s => rangeFilter(s.date)), (s) => s.date);
                       exportBusinessSalesExcel(sortedSales, lang);
@@ -3635,6 +3698,9 @@ export const DataExportImportModal = ({
                     } else if (previewDoc.exportTarget === 'daily') {
                       const filtered = personalExpenses.filter(e => e.type === 'daily' && rangeFilter(e.date));
                       await exportExpensesCsv(filtered, 'Daily_Expenses');
+                    } else if (previewDoc.exportTarget === 'all_personal') {
+                      const filtered = personalExpenses.filter(e => rangeFilter(e.date));
+                      await exportExpensesCsv(filtered, 'All_Personal_Expenses');
                     } else if (previewDoc.exportTarget === 'business_sales') {
                       const filteredSales = salesHistory.filter(s => rangeFilter(s.date));
                       await exportBusinessSalesCsv(filteredSales);
